@@ -9,7 +9,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="icon" type="image/svg+xml" href="/static/images/tektutors-icon.svg">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="/static/css/dashboard.css?v=3.5.0">
+    <link rel="stylesheet" href="/static/css/dashboard.css?v=3.6.0">
     <script>
         (function() {
             try {
@@ -922,17 +922,79 @@
                 <div class="glass-card panel-full" style="height: calc(100vh - 3rem); overflow-y: auto;">
                     <div class="panel-header" style="border-bottom: 1px solid var(--border-color); padding-bottom: 0.75rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
                         <div>
-                            <h2><i class="fa-solid fa-envelope-open-text glow-icon" style="color: #38bdf8;"></i> TekTutors Email Hub &amp; Campaign Engine</h2>
-                            <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem;">Dispatch high-converting consultation follow-ups, syllabus roadmaps, and promotional tuition vouchers with personalized branding.</p>
+                            <h2><i class="fa-solid fa-envelope-open-text glow-icon" style="color: #38bdf8;"></i> TekTutors Email Hub &amp; Campaign Studio</h2>
+                            <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem;">Create campaigns in 3 guided steps — reuse previously uploaded CSV contact lists, upload new sheets, or target CRM leads.</p>
                         </div>
                         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
                             <button class="btn btn-secondary" onclick="loadEmailHub()"><i class="fa-solid fa-arrows-rotate"></i> Refresh</button>
-                            <button class="btn btn-secondary" style="background: rgba(56,189,248,0.15); color: #38bdf8; border: 1px solid rgba(56,189,248,0.35);" onclick="openSenderModal()"><i class="fa-solid fa-user-tie"></i> Manage Senders</button>
-                            <button class="btn btn-secondary" style="background: rgba(235,103,17,0.15); color: #ff8c3a; border: 1px solid rgba(235,103,17,0.35);" onclick="openEmailBrandingModal()"><i class="fa-solid fa-paint-roller"></i> Edit Header &amp; Footer</button>
-                            <button class="btn btn-secondary" style="background: rgba(168,85,247,0.15); color: #c084fc; border: 1px solid rgba(168,85,247,0.3);" onclick="openEmailComposer(null, null, 'broadcast')"><i class="fa-solid fa-bullhorn"></i> Broadcast Campaign</button>
-                            <button class="btn btn-primary" style="background: linear-gradient(135deg, #10b981, #059669); border: none; font-weight: 600; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);" onclick="openEmailCsvCampaignModal()"><i class="fa-solid fa-file-csv"></i> Upload CSV Campaign</button>
-                            <button class="btn btn-primary" onclick="openEmailComposer()"><i class="fa-solid fa-plus"></i> Compose Email</button>
+                            <button class="btn btn-secondary" style="background: rgba(56,189,248,0.12); color: #38bdf8; border: 1px solid rgba(56,189,248,0.3);" onclick="openSenderModal()"><i class="fa-solid fa-user-tie"></i> Senders</button>
+                            <button class="btn btn-secondary" style="background: rgba(235,103,17,0.12); color: #ff8c3a; border: 1px solid rgba(235,103,17,0.3);" onclick="openEmailBrandingModal()"><i class="fa-solid fa-paint-roller"></i> Header &amp; Footer</button>
+                            <button class="btn btn-primary" style="background: linear-gradient(135deg, #10b981, #059669); border: none; font-weight: 700; box-shadow: 0 4px 16px rgba(16, 185, 129, 0.35);" onclick="openEmailCsvCampaignModal()"><i class="fa-solid fa-rocket"></i> Create Email Campaign</button>
                         </div>
+                    </div>
+
+                    <!-- Guided Quick-Start Launcher (3 Clear Entry Points) -->
+                    <div class="email-quickstart-grid">
+                        <div class="email-quickstart-card primary-launch" onclick="openEmailCsvCampaignModal()">
+                            <div class="email-quickstart-icon" style="background: rgba(16,185,129,0.2); color: #34d399;">
+                                <i class="fa-solid fa-rocket"></i>
+                            </div>
+                            <div style="flex: 1; min-width: 0;">
+                                <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+                                    <strong style="color: #fff; font-size: 0.92rem;">Launch Email Campaign</strong>
+                                    <span class="badge" style="background: rgba(16,185,129,0.25); color: #4ade80; font-size: 0.64rem; font-weight: 700;">3-STEP WIZARD</span>
+                                </div>
+                                <p style="font-size: 0.74rem; color: #cbd5e1; margin: 0.2rem 0 0 0; line-height: 1.35;">Broadcast or 30-day drip using saved CSV lists, a new file, or CRM leads with live preview.</p>
+                            </div>
+                            <i class="fa-solid fa-chevron-right" style="color: #34d399; font-size: 0.85rem;"></i>
+                        </div>
+
+                        <div class="email-quickstart-card" onclick="openEmailCsvCampaignModal({ sourceTab: 'saved' })">
+                            <div class="email-quickstart-icon" style="background: rgba(56,189,248,0.18); color: #38bdf8;">
+                                <i class="fa-solid fa-folder-open"></i>
+                            </div>
+                            <div style="flex: 1; min-width: 0;">
+                                <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+                                    <strong style="color: #fff; font-size: 0.92rem;">Saved CSV Contact Lists</strong>
+                                    <span class="badge" id="email-saved-lists-count-badge" style="background: rgba(56,189,248,0.2); color: #7dd3fc; font-size: 0.66rem; font-weight: 700;">0 Lists</span>
+                                </div>
+                                <p style="font-size: 0.74rem; color: var(--text-muted); margin: 0.2rem 0 0 0; line-height: 1.35;">Pick contacts from previously uploaded CSV/Excel files without re-uploading.</p>
+                            </div>
+                            <i class="fa-solid fa-chevron-right" style="color: #38bdf8; font-size: 0.85rem;"></i>
+                        </div>
+
+                        <div class="email-quickstart-card" onclick="openEmailComposer(null, null, 'single')">
+                            <div class="email-quickstart-icon" style="background: rgba(168,85,247,0.18); color: #c084fc;">
+                                <i class="fa-solid fa-paper-plane"></i>
+                            </div>
+                            <div style="flex: 1; min-width: 0;">
+                                <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+                                    <strong style="color: #fff; font-size: 0.92rem;">Quick 1-on-1 Email</strong>
+                                    <span class="badge" style="background: rgba(168,85,247,0.2); color: #d8b4fe; font-size: 0.64rem; font-weight: 700;">PERSONAL</span>
+                                </div>
+                                <p style="font-size: 0.74rem; color: var(--text-muted); margin: 0.2rem 0 0 0; line-height: 1.35;">Write, preview, or schedule a direct follow-up email to a single prospect.</p>
+                            </div>
+                            <i class="fa-solid fa-chevron-right" style="color: #c084fc; font-size: 0.85rem;"></i>
+                        </div>
+                    </div>
+
+                    <!-- Quick Section Jump Navigation -->
+                    <div class="email-hub-jump-bar">
+                        <button type="button" class="email-jump-pill active" onclick="scrollEmailHubSection('email-section-lists', this)">
+                            <i class="fa-solid fa-file-csv" style="color: #10b981;"></i> Saved CSV Lists
+                        </button>
+                        <button type="button" class="email-jump-pill" onclick="scrollEmailHubSection('email-section-templates', this)">
+                            <i class="fa-solid fa-layer-group" style="color: #ff8c3a;"></i> Templates
+                        </button>
+                        <button type="button" class="email-jump-pill" onclick="scrollEmailHubSection('email-section-scheduled', this)">
+                            <i class="fa-solid fa-calendar-check" style="color: #22c55e;"></i> Scheduled Drip Queue
+                        </button>
+                        <button type="button" class="email-jump-pill" onclick="scrollEmailHubSection('email-section-senders', this)">
+                            <i class="fa-solid fa-user-tie" style="color: #38bdf8;"></i> Sender Profiles
+                        </button>
+                        <button type="button" class="email-jump-pill" onclick="scrollEmailHubSection('email-section-logs', this)">
+                            <i class="fa-solid fa-clock-rotate-left" style="color: #c084fc;"></i> Sent History
+                        </button>
                     </div>
 
                     <!-- Email KPIs -->
@@ -967,8 +1029,29 @@
                         </div>
                     </div>
 
+                    <!-- Previously Uploaded CSV Contact Lists Library -->
+                    <div id="email-section-lists" style="margin-top: 1.5rem; background: rgba(15, 23, 42, 0.48); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 14px; padding: 1.15rem;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem; flex-wrap: wrap; gap: 0.5rem;">
+                            <div>
+                                <h3 style="font-size: 1rem; color: #fff; display: flex; align-items: center; gap: 0.5rem; margin: 0;">
+                                    <i class="fa-solid fa-folder-open" style="color: #10b981;"></i> Previously Uploaded CSV Contact Lists
+                                </h3>
+                                <p style="font-size: 0.75rem; color: var(--text-muted); margin: 0.2rem 0 0 0;">
+                                    Every CSV or Excel file you upload is automatically saved here. Click <strong>Use in Campaign</strong> on any list to start sending immediately.
+                                </p>
+                            </div>
+                            <div style="display: flex; gap: 0.45rem; flex-wrap: wrap;">
+                                <button class="btn btn-sm btn-secondary" onclick="loadSavedEmailContactLists()"><i class="fa-solid fa-arrows-rotate"></i> Refresh</button>
+                                <button class="btn btn-sm btn-primary" style="background: linear-gradient(135deg, #10b981, #059669); border: none;" onclick="openEmailCsvCampaignModal({ sourceTab: 'upload' })"><i class="fa-solid fa-cloud-arrow-up"></i> Upload New CSV</button>
+                            </div>
+                        </div>
+                        <div id="email-hub-saved-lists-grid" class="saved-csv-lists-grid">
+                            <div class="empty-state">Loading saved CSV contact lists...</div>
+                        </div>
+                    </div>
+
                     <!-- Multi-Sender Identity & Inbox Placement Infrastructure -->
-                    <div style="margin-top: 1.5rem; background: rgba(15, 23, 42, 0.45); border: 1px solid var(--border-color); border-radius: 12px; padding: 1.15rem;">
+                    <div id="email-section-senders" style="margin-top: 1.5rem; background: rgba(15, 23, 42, 0.45); border: 1px solid var(--border-color); border-radius: 12px; padding: 1.15rem;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem; flex-wrap: wrap; gap: 0.5rem;">
                             <div>
                                 <h3 style="font-size: 1rem; color: #fff; display: flex; align-items: center; gap: 0.5rem; margin: 0;">
@@ -991,7 +1074,7 @@
                     </div>
 
                     <!-- Email Templates Catalog -->
-                    <div style="margin-top: 1.5rem;">
+                    <div id="email-section-templates" style="margin-top: 1.5rem;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
                             <h3 style="font-size: 1rem; color: #fff; display: flex; align-items: center; gap: 0.5rem;">
                                 <i class="fa-solid fa-layer-group" style="color: #ff8c3a;"></i> High-Converting Email Template Library
@@ -1014,7 +1097,7 @@
                     </div>
 
                     <!-- Scheduled Follow-Up Email Queue & Nurture Drip -->
-                    <div style="margin-top: 2rem;">
+                    <div id="email-section-scheduled" style="margin-top: 2rem;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
                             <div>
                                 <h3 style="font-size: 1rem; color: #fff; display: flex; align-items: center; gap: 0.5rem;">
@@ -1050,7 +1133,7 @@
                     </div>
 
                     <!-- Dispatched Email Audit Trail & History -->
-                    <div style="margin-top: 2rem;">
+                    <div id="email-section-logs" style="margin-top: 2rem;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
                             <h3 style="font-size: 1rem; color: #fff; display: flex; align-items: center; gap: 0.5rem;">
                                 <i class="fa-solid fa-clock-rotate-left" style="color: #38bdf8;"></i> Dispatched Email History &amp; Audit Trail
@@ -2699,398 +2782,522 @@
     </div>
 
     <!-- ========================================================================= -->
-    <!-- INTELLIGENT CSV EMAIL CAMPAIGN & MULTI-DAY NURTURE MODAL                    -->
+    <!-- GUIDED 3-STEP EMAIL CAMPAIGN WIZARD (SAVED CSV LISTS, UPLOAD & CRM)      -->
     <!-- ========================================================================= -->
     <div id="email-csv-campaign-modal" class="modal-overlay" style="display: none; z-index: 1060;">
-        <div class="modal-content glass-card" style="max-width: 1040px; width: 95vw; max-height: 92vh; display: flex; flex-direction: column;">
+        <div class="modal-content glass-card" style="max-width: 1120px; width: 96vw; max-height: 94vh; display: flex; flex-direction: column;">
             <!-- Modal Header -->
-            <div class="modal-header" style="border-bottom: 1px solid var(--border-color); padding-bottom: 0.85rem; display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem;">
+            <div class="modal-header" style="border-bottom: 1px solid var(--border-color); padding-bottom: 0.7rem; display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem;">
                 <div>
-                    <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem;">
-                        <span class="badge" style="background: rgba(16, 185, 129, 0.2); color: #10b981; font-weight: 700; border: 1px solid rgba(16, 185, 129, 0.4);">
-                            <i class="fa-solid fa-file-csv"></i> CSV &amp; SPREADSHEET AUTOMATION
+                    <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem; flex-wrap: wrap;">
+                        <span class="badge" style="background: rgba(16, 185, 129, 0.2); color: #34d399; font-weight: 700; border: 1px solid rgba(16, 185, 129, 0.4);">
+                            <i class="fa-solid fa-wand-magic-sparkles"></i> GUIDED EMAIL CAMPAIGN STUDIO
                         </span>
                         <span class="badge" style="background: rgba(37, 211, 102, 0.15); color: #25D366; font-weight: 700; border: 1px solid rgba(37, 211, 102, 0.3);">
                             <i class="fa-brands fa-whatsapp"></i> Tara AI Advisor Embedded
                         </span>
                     </div>
-                    <h3 style="display: flex; align-items: center; gap: 0.6rem; font-size: 1.2rem; margin: 0; color: #fff;">
-                        <i class="fa-solid fa-wand-magic-sparkles" style="color: #10b981;"></i>
-                        Intelligent CSV Email Campaign &amp; Multi-Day Nurture Engine
+                    <h3 style="display: flex; align-items: center; gap: 0.55rem; font-size: 1.18rem; margin: 0; color: #fff;">
+                        Create &amp; Launch Email Campaign
                     </h3>
-                    <p style="font-size: 0.78rem; color: var(--text-muted); margin: 0.3rem 0 0 0;">
-                        Upload external contacts from Excel, Google Sheets, or CRM. Launch immediate high-converting broadcasts, enroll prospects in intelligent 7-day drips, or import cleanly to CRM.
-                    </p>
                 </div>
                 <button class="btn-icon" onclick="closeEmailCsvCampaignModal()" title="Close">&times;</button>
             </div>
 
-            <!-- Modal Body Container (Scrollable) -->
-            <div style="flex: 1; overflow-y: auto; padding: 1.15rem 0; display: flex; flex-direction: column; gap: 1.25rem;">
-                
-                <!-- 1. Strategy Selector (3 Cards) -->
-                <div>
-                    <label style="font-size: 0.78rem; font-weight: 700; color: #fff; text-transform: uppercase; display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.6rem;">
-                        <i class="fa-solid fa-route" style="color: #38bdf8;"></i> Select Campaign Strategy
-                    </label>
-                    <div class="csv-strategy-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.85rem;">
-                        <!-- Strategy 1: Broadcast -->
+            <!-- 3-Step Visual Progress Stepper -->
+            <div class="campaign-wizard-stepper">
+                <button type="button" class="wizard-step-pill active" id="wizard-pill-1" onclick="goToCampaignWizardStep(1)">
+                    <span class="wizard-step-num" id="wizard-num-1">1</span>
+                    <div style="min-width: 0;">
+                        <div style="font-size: 0.8rem; font-weight: 700; color: #fff;">Choose Audience</div>
+                        <div style="font-size: 0.69rem; color: var(--text-muted);" id="wizard-pill-1-sub">Saved CSV, Upload, or CRM</div>
+                    </div>
+                </button>
+                <button type="button" class="wizard-step-pill" id="wizard-pill-2" onclick="goToCampaignWizardStep(2)">
+                    <span class="wizard-step-num" id="wizard-num-2">2</span>
+                    <div style="min-width: 0;">
+                        <div style="font-size: 0.8rem; font-weight: 700; color: #fff;">Campaign &amp; Message</div>
+                        <div style="font-size: 0.69rem; color: var(--text-muted);" id="wizard-pill-2-sub">Broadcast or Drip + Preview</div>
+                    </div>
+                </button>
+                <button type="button" class="wizard-step-pill" id="wizard-pill-3" onclick="goToCampaignWizardStep(3)">
+                    <span class="wizard-step-num" id="wizard-num-3">3</span>
+                    <div style="min-width: 0;">
+                        <div style="font-size: 0.8rem; font-weight: 700; color: #fff;">Review &amp; Launch</div>
+                        <div style="font-size: 0.69rem; color: var(--text-muted);" id="wizard-pill-3-sub">Verify summary &amp; dispatch</div>
+                    </div>
+                </button>
+            </div>
+
+            <!-- Scrollable Step Content Container -->
+            <div style="flex: 1; overflow-y: auto; padding: 1rem 0.15rem; display: flex; flex-direction: column; gap: 1rem;">
+
+                <!-- STEP 1: CHOOSE AUDIENCE (SAVED CSV | UPLOAD NEW | CRM) -->
+                <div id="campaign-wizard-step-1" style="display: flex; flex-direction: column; gap: 1rem;">
+                    <!-- 3 Source Tabs -->
+                    <div class="wizard-source-tabs">
+                        <button type="button" class="wizard-source-tab active" id="wiz-src-tab-saved" onclick="setCampaignAudienceSourceTab('saved')">
+                            <div style="width: 36px; height: 36px; border-radius: 10px; background: rgba(16,185,129,0.18); color: #34d399; display: flex; align-items: center; justify-content: center; font-size: 1rem; flex-shrink: 0;">
+                                <i class="fa-solid fa-folder-open"></i>
+                            </div>
+                            <div>
+                                <div style="font-weight: 700; font-size: 0.84rem;">Saved CSV Lists <span class="badge" id="wiz-saved-lists-badge" style="background: rgba(16,185,129,0.2); color: #4ade80; font-size: 0.65rem; margin-left: 4px;">0</span></div>
+                                <div style="font-size: 0.7rem; color: var(--text-muted);">Reuse previously uploaded files</div>
+                            </div>
+                        </button>
+
+                        <button type="button" class="wizard-source-tab" id="wiz-src-tab-upload" onclick="setCampaignAudienceSourceTab('upload')">
+                            <div style="width: 36px; height: 36px; border-radius: 10px; background: rgba(56,189,248,0.18); color: #38bdf8; display: flex; align-items: center; justify-content: center; font-size: 1rem; flex-shrink: 0;">
+                                <i class="fa-solid fa-cloud-arrow-up"></i>
+                            </div>
+                            <div>
+                                <div style="font-weight: 700; font-size: 0.84rem;">Upload New CSV / Excel</div>
+                                <div style="font-size: 0.7rem; color: var(--text-muted);">Auto-saves for future reuse</div>
+                            </div>
+                        </button>
+
+                        <button type="button" class="wizard-source-tab" id="wiz-src-tab-crm" onclick="setCampaignAudienceSourceTab('crm')">
+                            <div style="width: 36px; height: 36px; border-radius: 10px; background: rgba(168,85,247,0.18); color: #c084fc; display: flex; align-items: center; justify-content: center; font-size: 1rem; flex-shrink: 0;">
+                                <i class="fa-solid fa-users"></i>
+                            </div>
+                            <div>
+                                <div style="font-weight: 700; font-size: 0.84rem;">CRM Leads Segment</div>
+                                <div style="font-size: 0.7rem; color: var(--text-muted);">Target All, Hot, or Qualified</div>
+                            </div>
+                        </button>
+                    </div>
+
+                    <!-- Source Panel A: Saved CSV Contact Lists -->
+                    <div id="wiz-source-panel-saved" style="background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 1rem;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
+                            <div>
+                                <span style="font-size: 0.84rem; font-weight: 700; color: #fff;">
+                                    <i class="fa-solid fa-file-csv" style="color: #10b981;"></i> Select One or More Previously Uploaded CSV Lists
+                                </span>
+                                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">Click a list card to load its contacts. You can combine multiple lists (duplicates are removed automatically).</div>
+                            </div>
+                            <div style="display: flex; gap: 0.45rem; align-items: center;">
+                                <input type="text" id="wiz-saved-list-search" class="form-control" placeholder="Filter saved lists..." style="font-size: 0.76rem; padding: 0.32rem 0.65rem; width: 190px;" oninput="renderWizardSavedLists()">
+                                <button type="button" class="btn btn-sm btn-secondary" onclick="setCampaignAudienceSourceTab('upload')" style="font-size: 0.72rem; white-space: nowrap;">
+                                    <i class="fa-solid fa-plus"></i> Upload New
+                                </button>
+                            </div>
+                        </div>
+                        <div id="wiz-saved-lists-container" class="saved-csv-lists-grid">
+                            <div class="empty-state" style="padding: 1.5rem;">Loading saved CSV contact lists...</div>
+                        </div>
+                    </div>
+
+                    <!-- Source Panel B: Upload New CSV / Excel / Paste -->
+                    <div id="wiz-source-panel-upload" style="display: none; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 1rem;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
+                            <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap; flex: 1;">
+                                <span style="font-size: 0.82rem; font-weight: 700; color: #fff; white-space: nowrap;">
+                                    <i class="fa-solid fa-file-arrow-up" style="color: #10b981;"></i> Save As List Name:
+                                </span>
+                                <input type="text" id="csv-upload-list-name" class="form-control" placeholder="e.g. April Webinar Leads (optional — auto-named from file)" style="font-size: 0.78rem; padding: 0.35rem 0.65rem; max-width: 340px;">
+                            </div>
+                            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                                <button type="button" class="btn btn-sm btn-secondary" onclick="downloadSampleCsv()" style="font-size: 0.72rem; padding: 0.3rem 0.65rem;">
+                                    <i class="fa-solid fa-download"></i> Sample CSV
+                                </button>
+                                <button type="button" class="btn btn-sm btn-secondary" onclick="toggleCsvPasteArea()" id="btn-toggle-csv-paste" style="font-size: 0.72rem; padding: 0.3rem 0.65rem;">
+                                    <i class="fa-solid fa-paste"></i> Or Paste Text
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Dropzone -->
+                        <div id="email-csv-dropzone" class="csv-dropzone" onclick="document.getElementById('email-csv-file-input').click()">
+                            <input type="file" id="email-csv-file-input" accept=".csv,.tsv,.txt,.xlsx,.xls" style="display: none;" onchange="handleEmailCsvFileSelected(event)">
+                            <div class="dropzone-content">
+                                <div class="dropzone-icon-circle">
+                                    <i class="fa-solid fa-cloud-arrow-up"></i>
+                                </div>
+                                <div style="font-weight: 700; font-size: 0.94rem; color: #fff; margin-bottom: 0.2rem;">
+                                    Drag &amp; drop your CSV or Excel (.xlsx) file here
+                                </div>
+                                <div style="font-size: 0.74rem; color: var(--text-muted); margin-bottom: 0.65rem;">
+                                    Supports .csv, .xlsx, .xls, .tsv, .txt — automatically saved to your Saved CSV Lists for future campaigns
+                                </div>
+                                <button type="button" class="btn btn-sm btn-secondary" style="font-size: 0.75rem; pointer-events: none;">
+                                    <i class="fa-solid fa-folder-open"></i> Browse Files on Computer
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Optional Paste Textarea -->
+                        <div id="email-csv-paste-area" style="display: none; margin-top: 0.85rem;">
+                            <label style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 0.35rem;">
+                                Paste Raw Text (Columns: Full Name, Email, Course Track, WhatsApp Number):
+                            </label>
+                            <textarea id="email-csv-paste-input" class="form-control" rows="4" placeholder="Tunde Bakare, tunde@example.com, Data Analytics & BI Accelerator, 08012345678&#10;Ngozi Eze, ngozi.eze@globaltech.io, AI & Machine Learning Foundations, +2348098765432" style="font-family: monospace; font-size: 0.78rem;" oninput="onCsvPasteInputDebounced()"></textarea>
+                        </div>
+                    </div>
+
+                    <!-- Source Panel C: CRM Leads Segments -->
+                    <div id="wiz-source-panel-crm" style="display: none; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 1rem;">
+                        <div style="font-size: 0.84rem; font-weight: 700; color: #fff; margin-bottom: 0.7rem;">
+                            <i class="fa-solid fa-users" style="color: #c084fc;"></i> Pick a CRM Lead Segment
+                        </div>
+                        <div class="crm-segment-grid">
+                            <div class="crm-segment-card" id="crm-seg-all" onclick="selectWizardCrmSegment('all')">
+                                <div>
+                                    <div style="font-weight: 700; color: #fff; font-size: 0.85rem;">👥 All CRM Leads</div>
+                                    <div style="font-size: 0.72rem; color: var(--text-muted);">Every lead with a valid email</div>
+                                </div>
+                                <span class="badge" id="crm-seg-count-all" style="background: rgba(56,189,248,0.18); color: #38bdf8; font-weight: 700;">0</span>
+                            </div>
+                            <div class="crm-segment-card" id="crm-seg-hot" onclick="selectWizardCrmSegment('hot')">
+                                <div>
+                                    <div style="font-weight: 700; color: #fff; font-size: 0.85rem;">🔥 Hot Prospects</div>
+                                    <div style="font-size: 0.72rem; color: var(--text-muted);">High intent (Score ≥ 80 / Booked)</div>
+                                </div>
+                                <span class="badge" id="crm-seg-count-hot" style="background: rgba(235,103,17,0.2); color: #ff8c3a; font-weight: 700;">0</span>
+                            </div>
+                            <div class="crm-segment-card" id="crm-seg-qualified" onclick="selectWizardCrmSegment('qualified')">
+                                <div>
+                                    <div style="font-weight: 700; color: #fff; font-size: 0.85rem;">✅ Qualified Leads</div>
+                                    <div style="font-size: 0.72rem; color: var(--text-muted);">Score ≥ 60 or qualified status</div>
+                                </div>
+                                <span class="badge" id="crm-seg-count-qualified" style="background: rgba(34,197,94,0.2); color: #4ade80; font-weight: 700;">0</span>
+                            </div>
+                            <div class="crm-segment-card" id="crm-seg-new" onclick="selectWizardCrmSegment('new')">
+                                <div>
+                                    <div style="font-weight: 700; color: #fff; font-size: 0.85rem;">🆕 New Inquiries</div>
+                                    <div style="font-size: 0.72rem; color: var(--text-muted);">Freshly captured leads</div>
+                                </div>
+                                <span class="badge" id="crm-seg-count-new" style="background: rgba(168,85,247,0.2); color: #c084fc; font-weight: 700;">0</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Selected Recipients Preview & Individual Contact Picker -->
+                    <div id="email-csv-preview-container" style="display: none; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 12px; padding: 0.95rem;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.65rem; flex-wrap: wrap; gap: 0.5rem;">
+                            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                                <span style="font-size: 0.82rem; font-weight: 700; color: #fff;">
+                                    <i class="fa-solid fa-user-check" style="color: #38bdf8;"></i> Selected Recipients
+                                </span>
+                                <span class="badge" id="csv-preview-file-badge" style="background: rgba(255,255,255,0.08); color: #cbd5e1; font-size: 0.7rem;">Audience</span>
+                                <span class="badge" style="background: rgba(56,189,248,0.15); color: #38bdf8; font-weight: 700;" id="csv-preview-total-badge">0 Rows</span>
+                                <span class="badge" style="background: rgba(34,197,94,0.2); color: #4ade80; font-weight: 700;" id="csv-preview-valid-badge">✅ 0 Selected</span>
+                                <span class="badge" style="background: rgba(239,68,68,0.2); color: #f87171; font-weight: 700; display: none;" id="csv-preview-invalid-badge">⚠️ 0 Invalid</span>
+                            </div>
+                            <div style="display: flex; gap: 0.45rem; align-items: center; flex-wrap: wrap;">
+                                <input type="text" id="csv-recipient-search" class="form-control" placeholder="Search email or name..." style="font-size: 0.74rem; padding: 0.28rem 0.6rem; width: 175px;" oninput="renderWizardRecipientsTable()">
+                                <button type="button" class="btn btn-sm btn-secondary" onclick="toggleAllWizardRecipients(true)" style="font-size: 0.7rem; padding: 0.25rem 0.55rem;">Select All</button>
+                                <button type="button" class="btn btn-sm btn-secondary" onclick="toggleAllWizardRecipients(false)" style="font-size: 0.7rem; padding: 0.25rem 0.55rem;">Clear</button>
+                            </div>
+                        </div>
+
+                        <div id="csv-detected-columns-bar" style="display: none; gap: 0.4rem; align-items: center; margin-bottom: 0.6rem; flex-wrap: wrap; font-size: 0.7rem; color: var(--text-muted);"></div>
+
+                        <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
+                            <table class="data-table" style="font-size: 0.76rem;">
+                                <thead>
+                                    <tr>
+                                        <th style="width: 34px;"><input type="checkbox" id="csv-select-all-checkbox" checked onchange="toggleAllWizardRecipients(this.checked)" style="accent-color: #10b981; cursor: pointer;"></th>
+                                        <th>Email</th>
+                                        <th>Name</th>
+                                        <th>Course Track</th>
+                                        <th>Phone</th>
+                                        <th>Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="csv-preview-table-body">
+                                    <tr><td colspan="6" class="text-center text-muted">Choose a saved CSV list, upload a file, or pick CRM leads above.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- STEP 2: CAMPAIGN STRATEGY & MESSAGE STUDIO (LIVE PREVIEW) -->
+                <div id="campaign-wizard-step-2" style="display: none; flex-direction: column; gap: 1rem;">
+                    <!-- Compact Strategy Selector (3 Cards) -->
+                    <div class="csv-strategy-grid">
                         <div class="csv-strategy-card active" id="strat-card-broadcast" onclick="setEmailCsvStrategy('broadcast')">
                             <div class="strat-header">
                                 <span class="strat-icon">🚀</span>
-                                <span class="badge badge-hot">IMMEDIATE BLAST</span>
+                                <span class="badge badge-hot">INSTANT SEND</span>
                             </div>
                             <h4 class="strat-title">Instant Broadcast Blast</h4>
-                            <p class="strat-desc">Dispatches a high-impact, personalized email to all valid contacts immediately. Perfect for webinars, tuition discounts &amp; intake deadlines.</p>
+                            <p class="strat-desc">Send one personalized, branded email to every selected contact immediately.</p>
                         </div>
 
-                        <!-- Strategy 2: 1-Month / Multi-Day Conversion Nurture -->
                         <div class="csv-strategy-card" id="strat-card-drip" onclick="setEmailCsvStrategy('drip_enroll')">
                             <div class="strat-header">
                                 <span class="strat-icon">🗓️</span>
-                                <span class="badge" style="background: rgba(34,197,94,0.2); color: #4ade80;">1-MONTH &amp; MULTI-DAY DRIP</span>
+                                <span class="badge" style="background: rgba(34,197,94,0.2); color: #4ade80;">AUTOMATED DRIP</span>
                             </div>
-                            <h4 class="strat-title">1-Month &amp; Multi-Day Conversion Nurture</h4>
-                            <p class="strat-desc">Woo prospects into subscribing or training with TekTutors over a month (30 days), 14 days, or custom period with high-converting psychology &amp; direct Tara WhatsApp links.</p>
+                            <h4 class="strat-title">Multi-Day / 1-Month Nurture</h4>
+                            <p class="strat-desc">Automatically warm up prospects over 7, 14, or 30 days with timed follow-ups.</p>
                         </div>
 
-                        <!-- Strategy 3: CRM Import -->
                         <div class="csv-strategy-card" id="strat-card-crm" onclick="setEmailCsvStrategy('import_crm')">
                             <div class="strat-header">
                                 <span class="strat-icon">📥</span>
-                                <span class="badge" style="background: rgba(148,163,184,0.2); color: #cbd5e1;">CRM PIPELINE</span>
+                                <span class="badge" style="background: rgba(148,163,184,0.2); color: #cbd5e1;">CRM ONLY</span>
                             </div>
-                            <h4 class="strat-title">Import Contacts to CRM Only</h4>
-                            <p class="strat-desc">Sanitizes, deduplicates, and saves contacts into your Leads CRM database for later segmentation without sending emails right now.</p>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 2. CSV / Excel Upload & Input Dropzone -->
-                <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 1rem;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
-                        <span style="font-size: 0.78rem; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 0.4rem;">
-                            <i class="fa-solid fa-file-arrow-up" style="color: #10b981;"></i> Upload Email File (.csv, .xlsx, .tsv) or Paste Text
-                        </span>
-                        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                            <button type="button" class="btn btn-sm btn-secondary" onclick="downloadSampleCsv()" style="font-size: 0.72rem; padding: 0.3rem 0.65rem;">
-                                <i class="fa-solid fa-download"></i> Download Sample CSV
-                            </button>
-                            <button type="button" class="btn btn-sm btn-secondary" onclick="toggleCsvPasteArea()" id="btn-toggle-csv-paste" style="font-size: 0.72rem; padding: 0.3rem 0.65rem;">
-                                <i class="fa-solid fa-paste"></i> Or Paste Text
-                            </button>
+                            <h4 class="strat-title">Sync Contacts to CRM Only</h4>
+                            <p class="strat-desc">Save and deduplicate selected contacts in Leads CRM without sending an email now.</p>
                         </div>
                     </div>
 
-                    <!-- Dropzone -->
-                    <div id="email-csv-dropzone" class="csv-dropzone" onclick="document.getElementById('email-csv-file-input').click()">
-                        <input type="file" id="email-csv-file-input" accept=".csv,.tsv,.txt,.xlsx,.xls" style="display: none;" onchange="handleEmailCsvFileSelected(event)">
-                        <div class="dropzone-content">
-                            <div class="dropzone-icon-circle">
-                                <i class="fa-solid fa-cloud-arrow-up"></i>
+                    <!-- Broadcast Studio (Left: Editor | Right: Live Branded Student Preview) -->
+                    <div id="csv-broadcast-config-panel" class="wizard-broadcast-studio">
+                        <div style="background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem;">
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem;">
+                                <div class="form-group" style="margin: 0;">
+                                    <label for="csv-broadcast-sender-select" style="font-size: 0.73rem; font-weight: 700; color: #38bdf8; margin-bottom: 0.25rem; display: block;">
+                                        <i class="fa-solid fa-user-tie"></i> Sending Advisor
+                                    </label>
+                                    <select id="csv-broadcast-sender-select" class="form-control" style="font-size: 0.8rem;" onchange="updateCsvBroadcastPreviewDebounced()"></select>
+                                </div>
+                                <div class="form-group" style="margin: 0;">
+                                    <label for="csv-template-select" style="font-size: 0.73rem; font-weight: 700; color: #ff8c3a; margin-bottom: 0.25rem; display: block;">
+                                        <i class="fa-solid fa-layer-group"></i> Start From Template
+                                    </label>
+                                    <select id="csv-template-select" class="form-control" style="font-size: 0.8rem;" onchange="onCsvTemplateSelect(this.value)">
+                                        <option value="">-- Pick a High-Converting Template --</option>
+                                    </select>
+                                </div>
                             </div>
-                            <div style="font-weight: 700; font-size: 0.95rem; color: #fff; margin-bottom: 0.25rem;">
-                                Drag &amp; drop your CSV or Excel (.xlsx) file here
+
+                            <div class="form-row" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem;">
+                                <div class="form-group" style="margin: 0;">
+                                    <label for="csv-email-course-fallback" style="font-size: 0.73rem; font-weight: 600; color: #cbd5e1;">Default Course Context</label>
+                                    <select id="csv-email-course-fallback" class="form-control" style="font-size: 0.8rem;" onchange="updateCsvBroadcastPreviewDebounced()">
+                                        <option value="Data Analytics & BI Accelerator">Data Analytics &amp; BI Accelerator</option>
+                                        <option value="Excel for Data Analysis">Excel for Data Analysis</option>
+                                        <option value="SQL for Data Analysis">SQL for Data Analysis</option>
+                                        <option value="Power BI & Business Intelligence">Power BI &amp; Business Intelligence</option>
+                                        <option value="Applied Python for Data Analysis & AI">Applied Python for Data Analysis &amp; AI</option>
+                                        <option value="AI & Machine Learning Foundations">AI &amp; Machine Learning Foundations</option>
+                                    </select>
+                                </div>
+                                <div class="form-group" style="margin: 0;">
+                                    <label for="csv-email-campaign-type" style="font-size: 0.73rem; font-weight: 600; color: #cbd5e1;">Campaign Tag</label>
+                                    <select id="csv-email-campaign-type" class="form-control" style="font-size: 0.8rem;">
+                                        <option value="marketing">📢 Marketing &amp; Japa Blueprint</option>
+                                        <option value="promotional">⚡ Tuition Offer &amp; Scholarship</option>
+                                        <option value="follow_up">🤝 Mentorship &amp; Objections</option>
+                                    </select>
+                                </div>
                             </div>
-                            <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.75rem;">
-                                Supports Excel spreadsheets (.xlsx, .xls), comma-separated (.csv), tab-separated (.tsv), or text (.txt)
+
+                            <div class="form-group" style="margin: 0;">
+                                <label for="csv-email-subject" style="font-size: 0.74rem; font-weight: 700; color: #fff;">Subject Line</label>
+                                <input type="text" id="csv-email-subject" class="form-control" placeholder="The Japa Blueprint: How {{course}} Unlocks Global Remote Roles" oninput="updateCsvBroadcastPreviewDebounced()">
                             </div>
-                            <button type="button" class="btn btn-sm btn-secondary" style="font-size: 0.75rem; pointer-events: none;">
-                                <i class="fa-solid fa-folder-open"></i> Browse Files on Computer
-                            </button>
+
+                            <div class="form-group" style="margin: 0;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem; flex-wrap: wrap; gap: 0.3rem;">
+                                    <label for="csv-email-body" style="font-size: 0.74rem; font-weight: 700; color: #fff; margin: 0;">Email Message</label>
+                                    <div style="display: flex; gap: 0.25rem; flex-wrap: wrap;">
+                                        <button type="button" class="wizard-token-chip" onclick="insertCsvToken('{{name}}')">+ {{name}}</button>
+                                        <button type="button" class="wizard-token-chip" onclick="insertCsvToken('{{course}}')">+ {{course}}</button>
+                                        <button type="button" class="wizard-token-chip" onclick="insertCsvToken('{{tara_chat_url}}')">+ WhatsApp Link</button>
+                                    </div>
+                                </div>
+                                <textarea id="csv-email-body" class="form-control" rows="8" placeholder="Craft your strategic email message here..." oninput="updateCsvBroadcastPreviewDebounced()"></textarea>
+                            </div>
+
+                            <div class="form-row" style="display: grid; grid-template-columns: 1fr 1.2fr; gap: 0.7rem;">
+                                <div class="form-group" style="margin: 0;">
+                                    <label for="csv-email-cta-text" style="font-size: 0.73rem; font-weight: 600; color: #cbd5e1;">CTA Button Text</label>
+                                    <input type="text" id="csv-email-cta-text" class="form-control" value="Claim Tuition Rebate &amp; Enroll" oninput="updateCsvBroadcastPreviewDebounced()">
+                                </div>
+                                <div class="form-group" style="margin: 0;">
+                                    <label for="csv-email-cta-url" style="font-size: 0.73rem; font-weight: 600; color: #cbd5e1;">CTA Button URL</label>
+                                    <input type="url" id="csv-email-cta-url" class="form-control" value="https://tektutors.com.ng/registration" oninput="updateCsvBroadcastPreviewDebounced()">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Right: Real-Time Branded Student Email Preview + Test Send -->
+                        <div style="background: #0b141a; border: 1px solid rgba(255,255,255,0.09); border-radius: 12px; padding: 0.8rem; display: flex; flex-direction: column; gap: 0.6rem; height: 100%; min-height: 460px;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 0.45rem; border-bottom: 1px solid rgba(255,255,255,0.06);">
+                                <span style="font-size: 0.74rem; color: #cbd5e1; font-weight: 700; text-transform: uppercase;">
+                                    <i class="fa-solid fa-eye" style="color: #38bdf8;"></i> Live Email Preview
+                                </span>
+                                <span class="badge" style="background: rgba(16,185,129,0.18); color: #34d399; font-size: 0.68rem;">Primary Inbox Layout</span>
+                            </div>
+                            <div style="flex: 1; min-height: 360px; background: #ffffff; border-radius: 8px; overflow: hidden;">
+                                <iframe id="csv-broadcast-preview-iframe" style="width: 100%; height: 100%; min-height: 360px; border: none; background: #ffffff;"></iframe>
+                            </div>
+                            <div style="display: flex; gap: 0.4rem; align-items: center; background: rgba(255,255,255,0.04); padding: 0.4rem 0.55rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08);">
+                                <i class="fa-solid fa-vial" style="color: #38bdf8; font-size: 0.78rem;"></i>
+                                <input type="email" id="csv-wizard-test-email" class="form-control" placeholder="Send yourself a test email first..." style="font-size: 0.74rem; padding: 0.28rem 0.55rem; flex: 1;">
+                                <button type="button" class="btn btn-sm btn-secondary" onclick="sendTestEmailFromCsvWizard()" style="font-size: 0.72rem; white-space: nowrap;">Send Test</button>
+                            </div>
                         </div>
                     </div>
 
-                    <!-- Optional Paste Textarea (Hidden by default) -->
-                    <div id="email-csv-paste-area" style="display: none; margin-top: 0.85rem;">
-                        <label style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 0.35rem;">
-                            Paste Raw Text (Columns: Full Name, Email, Course Track, WhatsApp Number):
-                        </label>
-                        <textarea id="email-csv-paste-input" class="form-control" rows="5" placeholder="Tunde Bakare, tunde@example.com, Data Analytics & BI Accelerator, 08012345678&#10;Ngozi Eze, ngozi.eze@globaltech.io, AI & Machine Learning Foundations, +2348098765432" style="font-family: monospace; font-size: 0.78rem;" oninput="onCsvPasteInputDebounced()"></textarea>
-                    </div>
-                </div>
-
-                <!-- 3. Live CSV Validation & Preview Table -->
-                <div id="email-csv-preview-container" style="display: none; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 1rem;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem; flex-wrap: wrap; gap: 0.5rem;">
-                        <div style="display: flex; align-items: center; gap: 0.5rem;">
-                            <span style="font-size: 0.82rem; font-weight: 700; color: #fff;">
-                                <i class="fa-solid fa-list-check" style="color: #38bdf8;"></i> CSV Parsing Telemetry
+                    <!-- Multi-Day & 1-Month Drip Sequence Configuration Panel -->
+                    <div id="csv-drip-config-panel" style="display: none; background: rgba(34, 197, 94, 0.05); border: 1px solid rgba(34, 197, 94, 0.3); border-radius: 12px; padding: 1.1rem; flex-direction: column; gap: 0.9rem;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+                            <span style="font-size: 0.88rem; font-weight: 700; color: #4ade80; display: flex; align-items: center; gap: 0.45rem;">
+                                <i class="fa-solid fa-calendar-days"></i> Nurture Campaign Period &amp; Psychological Sequence
                             </span>
-                            <span class="badge" id="csv-preview-file-badge" style="background: rgba(255,255,255,0.08); color: #cbd5e1; font-size: 0.72rem;">data.csv</span>
+                            <span class="badge" id="drip-total-scheduled-badge" style="background: rgba(34,197,94,0.2); color: #4ade80; font-weight: 700;">
+                                🌟 1-Month (30 Days) Active
+                            </span>
                         </div>
-                        <!-- Counters -->
-                        <div style="display: flex; gap: 0.5rem; align-items: center;">
-                            <span class="badge" style="background: rgba(56,189,248,0.15); color: #38bdf8; font-weight: 700;" id="csv-preview-total-badge">0 Rows</span>
-                            <span class="badge" style="background: rgba(34,197,94,0.2); color: #4ade80; font-weight: 700;" id="csv-preview-valid-badge">✅ 0 Valid Emails</span>
-                            <span class="badge" style="background: rgba(239,68,68,0.2); color: #f87171; font-weight: 700;" id="csv-preview-invalid-badge">⚠️ 0 Invalid</span>
-                        </div>
-                    </div>
 
-                    <!-- Column Mappings Indicator -->
-                    <div id="csv-detected-columns-bar" style="display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; font-size: 0.72rem; color: var(--text-muted);">
-                        <span>Detected Fields:</span>
-                        <!-- Rendered by JS -->
-                    </div>
-
-                    <!-- Table Preview -->
-                    <div class="table-responsive" style="max-height: 200px; overflow-y: auto;">
-                        <table class="data-table" style="font-size: 0.78rem;">
-                            <thead>
-                                <tr>
-                                    <th>#</th>
-                                    <th>Email</th>
-                                    <th>Name</th>
-                                    <th>Course Track</th>
-                                    <th>Phone / WhatsApp</th>
-                                    <th>Status</th>
-                                </tr>
-                            </thead>
-                            <tbody id="csv-preview-table-body">
-                                <tr><td colspan="6" class="text-center text-muted">Awaiting file upload...</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-
-                <!-- 4. Broadcast Customization Panel (Only active when strategy == 'broadcast') -->
-                <div id="csv-broadcast-config-panel" style="background: rgba(15, 23, 42, 0.5); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 1.15rem; display: flex; flex-direction: column; gap: 0.85rem;">
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <span style="font-size: 0.82rem; font-weight: 700; color: #ff8c3a; display: flex; align-items: center; gap: 0.4rem;">
-                            <i class="fa-solid fa-envelope-open-text"></i> Broadcast Content &amp; Conversion Trigger
-                        </span>
-                        <span class="badge badge-hot">HIGH ROI</span>
-                    </div>
-
-                    <!-- Sender Persona Selector -->
-                    <div class="form-group" style="margin: 0; background: rgba(56, 189, 248, 0.06); padding: 0.6rem; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.25);">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.3rem;">
-                            <label for="csv-broadcast-sender-select" style="font-size: 0.75rem; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 0.4rem; margin: 0;">
+                        <div class="form-group" style="margin: 0; background: rgba(56, 189, 248, 0.06); padding: 0.6rem; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.25);">
+                            <label for="csv-drip-sender-select" style="font-size: 0.74rem; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.3rem;">
                                 <i class="fa-solid fa-user-tie"></i> Sending Identity / Advisor Persona
                             </label>
-                            <span style="font-size: 0.68rem; padding: 2px 7px; border-radius: 12px; background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.3); font-weight: 600;">
-                                <i class="fa-solid fa-shield-halved"></i> 100% Primary Inbox
-                            </span>
+                            <select id="csv-drip-sender-select" class="form-control" style="font-size: 0.82rem;"></select>
                         </div>
-                        <select id="csv-broadcast-sender-select" class="form-control" style="font-size: 0.82rem;">
-                            <!-- Populated dynamically -->
-                        </select>
-                    </div>
 
-                    <!-- Pre-built Template Quick Selector -->
-                    <div class="form-group" style="margin: 0;">
-                        <label for="csv-template-select" style="font-size: 0.74rem; font-weight: 700; color: #cbd5e1; margin-bottom: 0.25rem;">
-                            Load High-Converting Strategic Template:
-                        </label>
-                        <select id="csv-template-select" class="form-control" style="font-size: 0.82rem;" onchange="onCsvTemplateSelect(this.value)">
-                            <option value="">-- Choose High-Converting Campaign Template --</option>
-                        </select>
-                    </div>
-
-                    <div class="form-row" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
-                        <div class="form-group" style="margin: 0;">
-                            <label for="csv-email-course-fallback" style="font-size: 0.74rem; font-weight: 600; color: #fff;">Default Course Context</label>
-                            <select id="csv-email-course-fallback" class="form-control">
-                                <option value="Data Analytics & BI Accelerator">Data Analytics &amp; BI Accelerator</option>
-                                <option value="Excel for Data Analysis">Excel for Data Analysis</option>
-                                <option value="SQL for Data Analysis">SQL for Data Analysis</option>
-                                <option value="Power BI & Business Intelligence">Power BI &amp; Business Intelligence</option>
-                                <option value="Applied Python for Data Analysis & AI">Applied Python for Data Analysis &amp; AI</option>
-                                <option value="AI & Machine Learning Foundations">AI &amp; Machine Learning Foundations</option>
-                            </select>
-                        </div>
-                        <div class="form-group" style="margin: 0;">
-                            <label for="csv-email-campaign-type" style="font-size: 0.74rem; font-weight: 600; color: #fff;">Campaign Tag</label>
-                            <select id="csv-email-campaign-type" class="form-control">
-                                <option value="marketing">📢 Marketing &amp; Japa Blueprint</option>
-                                <option value="promotional">⚡ Tuition Offer &amp; Scholarship</option>
-                                <option value="follow_up">🤝 Mentorship &amp; Objections</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="form-group" style="margin: 0;">
-                        <label for="csv-email-subject" style="font-size: 0.74rem; font-weight: 600; color: #fff;">Subject Line</label>
-                        <input type="text" id="csv-email-subject" class="form-control" placeholder="The Japa Blueprint: How {{course}} Unlocks Global Remote Roles">
-                    </div>
-
-                    <div class="form-group" style="margin: 0;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
-                            <label for="csv-email-body" style="font-size: 0.74rem; font-weight: 600; color: #fff;">Email Body (Markdown supported)</label>
-                            <span style="font-size: 0.68rem; color: #38bdf8;">Tokens: {{name}}, {{course}}, {{tara_chat_url}}, {{registration_url}}</span>
-                        </div>
-                        <textarea id="csv-email-body" class="form-control" rows="8" placeholder="Craft your strategic email message here..."></textarea>
-                    </div>
-
-                    <div class="form-row" style="display: grid; grid-template-columns: 1fr 1.2fr; gap: 0.75rem;">
-                        <div class="form-group" style="margin: 0;">
-                            <label for="csv-email-cta-text" style="font-size: 0.74rem; font-weight: 600; color: #fff;">CTA Button Text</label>
-                            <input type="text" id="csv-email-cta-text" class="form-control" value="Claim Tuition Rebate &amp; Enroll">
-                        </div>
-                        <div class="form-group" style="margin: 0;">
-                            <label for="csv-email-cta-url" style="font-size: 0.74rem; font-weight: 600; color: #fff;">CTA Button Destination URL</label>
-                            <input type="url" id="csv-email-cta-url" class="form-control" value="https://tektutors.com.ng/registration">
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 5. Multi-Day & 1-Month Drip Sequence Configuration Panel (Only active when strategy == 'drip_enroll') -->
-                <div id="csv-drip-config-panel" style="display: none; background: rgba(34, 197, 94, 0.05); border: 1px solid rgba(34, 197, 94, 0.3); border-radius: 12px; padding: 1.15rem; display: flex; flex-direction: column; gap: 1rem;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-                        <span style="font-size: 0.88rem; font-weight: 700; color: #4ade80; display: flex; align-items: center; gap: 0.45rem;">
-                            <i class="fa-solid fa-calendar-days"></i> Nurture Campaign Period &amp; Psychological Sequence
-                        </span>
-                        <span class="badge" id="drip-total-scheduled-badge" style="background: rgba(34,197,94,0.2); color: #4ade80; font-weight: 700;">
-                            🌟 1-Month (30 Days) Active
-                        </span>
-                    </div>
-
-                    <p style="font-size: 0.78rem; color: #cbd5e1; line-height: 1.45; margin: 0;">
-                        Initiate a sequence of persuasive emails designed to warm up cold prospects, overcome hesitations, highlight the 1-on-1 mentorship model, and woo them into enrolling or subscribing with TekTutors.
-                    </p>
-
-                    <!-- Sender Persona Selector -->
-                    <div class="form-group" style="margin: 0; background: rgba(56, 189, 248, 0.06); padding: 0.6rem; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.25);">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.3rem;">
-                            <label for="csv-drip-sender-select" style="font-size: 0.75rem; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 0.4rem; margin: 0;">
-                                <i class="fa-solid fa-user-tie"></i> Sending Identity / Advisor Persona
+                        <div>
+                            <label style="font-size: 0.74rem; font-weight: 700; color: #fff; text-transform: uppercase; margin-bottom: 0.45rem; display: flex; align-items: center; gap: 0.35rem;">
+                                <i class="fa-solid fa-hourglass-half" style="color: #38bdf8;"></i> 1. Select Campaign Duration:
                             </label>
-                            <span style="font-size: 0.68rem; padding: 2px 7px; border-radius: 12px; background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.3); font-weight: 600;">
-                                <i class="fa-solid fa-shield-halved"></i> 100% Primary Inbox
-                            </span>
+                            <div class="drip-duration-pills" style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                                <button type="button" class="btn btn-sm btn-secondary drip-dur-btn active" id="dur-btn-30" onclick="setDripDuration(30)" style="font-size: 0.76rem; padding: 0.4rem 0.85rem; border-color: rgba(34,197,94,0.5); background: rgba(34,197,94,0.18); color: #4ade80; font-weight: 700;">
+                                    🌟 30 Days (1 Month)
+                                </button>
+                                <button type="button" class="btn btn-sm btn-secondary drip-dur-btn" id="dur-btn-14" onclick="setDripDuration(14)" style="font-size: 0.76rem; padding: 0.4rem 0.85rem;">
+                                    ⚡ 14 Days (2 Weeks)
+                                </button>
+                                <button type="button" class="btn btn-sm btn-secondary drip-dur-btn" id="dur-btn-7" onclick="setDripDuration(7)" style="font-size: 0.76rem; padding: 0.4rem 0.85rem;">
+                                    🚀 7 Days (Sprint)
+                                </button>
+                                <button type="button" class="btn btn-sm btn-secondary drip-dur-btn" id="dur-btn-custom" onclick="setDripDuration('custom')" style="font-size: 0.76rem; padding: 0.4rem 0.85rem;">
+                                    ⚙️ Custom Period
+                                </button>
+                            </div>
+                            <div id="csv-drip-custom-days-wrapper" style="display: none; margin-top: 0.6rem; align-items: center; gap: 0.6rem;">
+                                <span style="font-size: 0.75rem; color: #cbd5e1;">Duration:</span>
+                                <input type="number" id="csv-drip-custom-days-input" min="3" max="90" value="21" class="form-control" style="width: 100px; font-size: 0.8rem; padding: 0.3rem 0.6rem;" onchange="onCustomDripDaysChange(this.value)">
+                                <span style="font-size: 0.75rem; color: var(--text-muted);">Days (3 to 90 days supported)</span>
+                            </div>
                         </div>
-                        <select id="csv-drip-sender-select" class="form-control" style="font-size: 0.82rem;">
-                            <!-- Populated dynamically -->
-                        </select>
+
+                        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.75rem;">
+                            <div class="form-group" style="margin: 0;">
+                                <label for="csv-drip-cadence-select" style="font-size: 0.73rem; font-weight: 600; color: #cbd5e1;">2. Delivery Cadence</label>
+                                <select id="csv-drip-cadence-select" class="form-control" style="font-size: 0.78rem;" onchange="onDripCadenceChange(this.value)">
+                                    <option value="smart_spaced" selected>🎯 Conversion Spaced</option>
+                                    <option value="daily">📅 Daily</option>
+                                    <option value="alternate">⚡ Every 2 Days</option>
+                                    <option value="weekly">📆 Weekly</option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="margin: 0;">
+                                <label for="csv-drip-start-schedule-select" style="font-size: 0.73rem; font-weight: 600; color: #cbd5e1;">3. Start Schedule</label>
+                                <select id="csv-drip-start-schedule-select" class="form-control" style="font-size: 0.78rem;" onchange="onDripStartScheduleChange(this.value)">
+                                    <option value="tomorrow_morning" selected>☀️ Tomorrow 10:00 AM</option>
+                                    <option value="immediate">⚡ Immediate (5 mins)</option>
+                                    <option value="custom_date">📆 Custom Date &amp; Time</option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="margin: 0;">
+                                <label for="csv-drip-course-fallback" style="font-size: 0.73rem; font-weight: 600; color: #cbd5e1;">4. Default Course Track</label>
+                                <select id="csv-drip-course-fallback" class="form-control" style="font-size: 0.78rem;" onchange="refreshDripSequenceTimeline()">
+                                    <option value="Data Analytics & BI Accelerator" selected>Data Analytics &amp; BI Accelerator</option>
+                                    <option value="Excel for Data Analysis">Excel for Data Analysis</option>
+                                    <option value="SQL for Data Analysis">SQL for Data Analysis</option>
+                                    <option value="Power BI & Business Intelligence">Power BI &amp; Business Intelligence</option>
+                                    <option value="Applied Python for Data Analysis & AI">Applied Python for Data Analysis &amp; AI</option>
+                                    <option value="AI & Machine Learning Foundations">AI &amp; Machine Learning Foundations</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div id="csv-drip-custom-date-wrapper" style="display: none;">
+                            <label for="csv-drip-custom-datetime" style="font-size: 0.74rem; font-weight: 600; color: #cbd5e1;">Pick Sequence Start Date &amp; Time:</label>
+                            <input type="datetime-local" id="csv-drip-custom-datetime" class="form-control" style="font-size: 0.8rem; width: auto;">
+                        </div>
+
+                        <div style="background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 0.85rem;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem; flex-wrap: wrap; gap: 0.4rem;">
+                                <span style="font-size: 0.78rem; font-weight: 700; color: #fff;">
+                                    <i class="fa-solid fa-list-ol" style="color: #38bdf8;"></i> Sequence Roadmap: <span id="drip-steps-counter-text" style="color: #4ade80;">13 Touchpoints</span> across <span id="drip-duration-label-text" style="color: #38bdf8;">30 Days</span>
+                                </span>
+                                <span style="font-size: 0.68rem; color: var(--text-muted);">Click any step to preview email copy</span>
+                            </div>
+                            <div id="csv-drip-timeline-container" style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 220px; overflow-y: auto; padding-right: 0.25rem;">
+                                <div class="empty-state" style="padding: 0.75rem;"><i class="fa-solid fa-spinner fa-spin"></i> Loading sequence roadmap...</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- STEP 3: PRE-FLIGHT REVIEW & LAUNCH -->
+                <div id="campaign-wizard-step-3" style="display: none; flex-direction: column; gap: 1rem;">
+                    <div class="wizard-review-grid">
+                        <div class="wizard-review-card">
+                            <div style="font-size: 0.7rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 0.35rem;">1. Target Audience</div>
+                            <div style="font-size: 1.05rem; font-weight: 800; color: #38bdf8;" id="wiz-review-audience-count">0 Contacts Selected</div>
+                            <div style="font-size: 0.76rem; color: #cbd5e1; margin-top: 0.2rem;" id="wiz-review-audience-source">Source: —</div>
+                        </div>
+                        <div class="wizard-review-card">
+                            <div style="font-size: 0.7rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 0.35rem;">2. Campaign Mode</div>
+                            <div style="font-size: 1.05rem; font-weight: 800; color: #4ade80;" id="wiz-review-strategy">Instant Broadcast Blast</div>
+                            <div style="font-size: 0.76rem; color: #cbd5e1; margin-top: 0.2rem;" id="wiz-review-strategy-detail">Delivers immediately with 0.55s safe Resend pacing</div>
+                        </div>
+                        <div class="wizard-review-card">
+                            <div style="font-size: 0.7rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 0.35rem;">3. Sending Advisor</div>
+                            <div style="font-size: 0.92rem; font-weight: 700; color: #fff;" id="wiz-review-sender">Default Verified Sender</div>
+                            <div style="font-size: 0.72rem; color: #4ade80; margin-top: 0.2rem;"><i class="fa-solid fa-shield-halved"></i> SPF/DKIM aligned + Unsubscribe &amp; Bounce Protection</div>
+                        </div>
+                        <div class="wizard-review-card">
+                            <div style="font-size: 0.7rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 0.35rem;">4. Message Subject / Plan</div>
+                            <div style="font-size: 0.88rem; font-weight: 700; color: #fff; line-height: 1.35;" id="wiz-review-subject">—</div>
+                            <div style="font-size: 0.72rem; color: #cbd5e1; margin-top: 0.2rem;" id="wiz-review-cta">CTA: —</div>
+                        </div>
                     </div>
 
-                    <!-- A. Duration Selector -->
-                    <div>
-                        <label style="font-size: 0.74rem; font-weight: 700; color: #fff; text-transform: uppercase; margin-bottom: 0.45rem; display: flex; align-items: center; gap: 0.35rem;">
-                            <i class="fa-solid fa-hourglass-half" style="color: #38bdf8;"></i> 1. Select Campaign Duration:
+                    <div class="tara-whatsapp-callout-pill">
+                        <div style="font-size: 1.35rem; color: #25D366; flex-shrink: 0;"><i class="fa-brands fa-whatsapp"></i></div>
+                        <div style="flex: 1;">
+                            <div style="font-weight: 700; font-size: 0.8rem; color: #25D366;">
+                                Direct WhatsApp Advisor Button Embedded in Every Email (+234 911 212 0531)
+                            </div>
+                            <div style="font-size: 0.73rem; color: #cbd5e1; margin-top: 0.15rem;">
+                                Suppressed/unsubscribed addresses are automatically skipped, and overdue drip steps are cooldown-protected.
+                            </div>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; align-items: center; gap: 0.6rem; padding: 0.65rem 0.85rem; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07); border-radius: 10px;">
+                        <input type="checkbox" id="csv-save-to-crm" checked style="width: 16px; height: 16px; accent-color: #10b981; cursor: pointer;">
+                        <label for="csv-save-to-crm" style="font-size: 0.78rem; font-weight: 600; color: #fff; cursor: pointer;">
+                            Automatically sync contacts into Leads CRM (updates existing leads &amp; adds new ones)
                         </label>
-                        <div class="drip-duration-pills" style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                            <button type="button" class="btn btn-sm btn-secondary drip-dur-btn active" id="dur-btn-30" onclick="setDripDuration(30)" style="font-size: 0.76rem; padding: 0.4rem 0.85rem; border-color: rgba(34,197,94,0.5); background: rgba(34,197,94,0.18); color: #4ade80; font-weight: 700;">
-                                🌟 30 Days (1 Month) <span style="font-size: 0.65rem; opacity: 0.8; margin-left: 0.2rem;">POPULAR</span>
-                            </button>
-                            <button type="button" class="btn btn-sm btn-secondary drip-dur-btn" id="dur-btn-14" onclick="setDripDuration(14)" style="font-size: 0.76rem; padding: 0.4rem 0.85rem;">
-                                ⚡ 14 Days (2 Weeks)
-                            </button>
-                            <button type="button" class="btn btn-sm btn-secondary drip-dur-btn" id="dur-btn-7" onclick="setDripDuration(7)" style="font-size: 0.76rem; padding: 0.4rem 0.85rem;">
-                                🚀 7 Days (Sprint)
-                            </button>
-                            <button type="button" class="btn btn-sm btn-secondary drip-dur-btn" id="dur-btn-custom" onclick="setDripDuration('custom')" style="font-size: 0.76rem; padding: 0.4rem 0.85rem;">
-                                ⚙️ Custom Period
-                            </button>
-                        </div>
-                        <!-- Custom Days Input (Hidden by default) -->
-                        <div id="csv-drip-custom-days-wrapper" style="display: none; margin-top: 0.6rem; align-items: center; gap: 0.6rem;">
-                            <span style="font-size: 0.75rem; color: #cbd5e1;">Duration:</span>
-                            <input type="number" id="csv-drip-custom-days-input" min="3" max="90" value="21" class="form-control" style="width: 100px; font-size: 0.8rem; padding: 0.3rem 0.6rem;" onchange="onCustomDripDaysChange(this.value)">
-                            <span style="font-size: 0.75rem; color: var(--text-muted);">Days (3 to 90 days supported)</span>
-                        </div>
                     </div>
 
-                    <!-- B. Cadence & Start Schedule Grid -->
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem;">
-                        <div class="form-group" style="margin: 0;">
-                            <label for="csv-drip-cadence-select" style="font-size: 0.74rem; font-weight: 600; color: #cbd5e1;">
-                                <i class="fa-solid fa-wave-square" style="color: #a855f7;"></i> 2. Delivery Cadence
-                            </label>
-                            <select id="csv-drip-cadence-select" class="form-control" style="font-size: 0.78rem;" onchange="onDripCadenceChange(this.value)">
-                                <option value="smart_spaced" selected>🎯 Conversion Spaced (Scientifically Paced)</option>
-                                <option value="daily">📅 Daily (Every Single Day)</option>
-                                <option value="alternate">⚡ Every 2 Days (Alternate Days)</option>
-                                <option value="weekly">📆 Weekly (Every 7 Days)</option>
-                            </select>
-                        </div>
-
-                        <div class="form-group" style="margin: 0;">
-                            <label for="csv-drip-start-schedule-select" style="font-size: 0.74rem; font-weight: 600; color: #cbd5e1;">
-                                <i class="fa-solid fa-clock" style="color: #f59e0b;"></i> 3. Delivery Start Anchor
-                            </label>
-                            <select id="csv-drip-start-schedule-select" class="form-control" style="font-size: 0.78rem;" onchange="onDripStartScheduleChange(this.value)">
-                                <option value="tomorrow_morning" selected>☀️ Tomorrow Morning at 10:00 AM (Recommended)</option>
-                                <option value="immediate">⚡ Immediate (First Email in 5 mins)</option>
-                                <option value="custom_date">📆 Custom Date &amp; Time</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <!-- Custom Start Date Picker (Hidden by default) -->
-                    <div id="csv-drip-custom-date-wrapper" style="display: none;">
-                        <label for="csv-drip-custom-datetime" style="font-size: 0.74rem; font-weight: 600; color: #cbd5e1;">Pick Sequence Start Date &amp; Time:</label>
-                        <input type="datetime-local" id="csv-drip-custom-datetime" class="form-control" style="font-size: 0.8rem; width: auto;">
-                    </div>
-
-                    <!-- C. Default Course Fallback Track -->
-                    <div class="form-group" style="margin: 0;">
-                        <label for="csv-drip-course-fallback" style="font-size: 0.74rem; font-weight: 600; color: #cbd5e1;">
-                            <i class="fa-solid fa-graduation-cap" style="color: #ff8c3a;"></i> 4. Featured Course Track (Used if contact has no course assigned):
-                        </label>
-                        <select id="csv-drip-course-fallback" class="form-control" style="font-size: 0.78rem;" onchange="refreshDripSequenceTimeline()">
-                            <option value="Data Analytics & BI Accelerator" selected>Data Analytics &amp; BI Accelerator (Full Track)</option>
-                            <option value="Excel for Data Analysis">Excel for Data Analysis (6-8 Weeks)</option>
-                            <option value="SQL for Data Analysis">SQL for Data Analysis (6-8 Weeks)</option>
-                            <option value="Power BI & Business Intelligence">Power BI &amp; Business Intelligence (6-8 Weeks)</option>
-                            <option value="Applied Python for Data Analysis & AI">Applied Python for Data Analysis &amp; AI (6-8 Weeks)</option>
-                            <option value="AI & Machine Learning Foundations">AI &amp; Machine Learning Foundations</option>
-                        </select>
-                    </div>
-
-                    <!-- D. Interactive Sequence Roadmap & Preview -->
-                    <div style="background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 0.85rem;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.65rem; flex-wrap: wrap; gap: 0.4rem;">
-                            <span style="font-size: 0.78rem; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 0.4rem;">
-                                <i class="fa-solid fa-list-ol" style="color: #38bdf8;"></i> Sequence Roadmap: <span id="drip-steps-counter-text" style="color: #4ade80;">13 Touchpoints</span> across <span id="drip-duration-label-text" style="color: #38bdf8;">30 Days</span>
-                            </span>
-                            <span style="font-size: 0.68rem; color: var(--text-muted);"><i class="fa-solid fa-circle-info"></i> Click any email step to preview copy</span>
-                        </div>
-
-                        <!-- Stepper Timeline Items Container -->
-                        <div id="csv-drip-timeline-container" style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 220px; overflow-y: auto; padding-right: 0.25rem;">
-                            <div class="empty-state" style="padding: 0.75rem;"><i class="fa-solid fa-spinner fa-spin"></i> Loading sequence roadmap...</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 6. Tara WhatsApp Integration Callout Banner -->
-                <div class="tara-whatsapp-callout-pill">
-                    <div style="font-size: 1.4rem; color: #25D366; flex-shrink: 0;"><i class="fa-brands fa-whatsapp"></i></div>
-                    <div style="flex: 1;">
-                        <div style="font-weight: 700; font-size: 0.8rem; color: #25D366; display: flex; align-items: center; gap: 0.4rem;">
-                            Direct Link to Chat with Tara Embedded in Every Email
-                            <span class="badge" style="background: rgba(37,211,102,0.25); color: #fff; font-size: 0.65rem;">+234 911 212 0531</span>
-                        </div>
-                        <div style="font-size: 0.73rem; color: #cbd5e1; margin-top: 0.15rem; line-height: 1.35;">
-                            All outgoing emails contain a dedicated high-converting WhatsApp action callout button connecting the student directly with Tara to discuss course tracks, installment options, and syllabus roadmaps.
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 7. Save to CRM Checkbox -->
-                <div style="display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0.75rem; background: rgba(255,255,255,0.03); border-radius: 8px;">
-                    <input type="checkbox" id="csv-save-to-crm" checked style="width: 16px; height: 16px; accent-color: #10b981; cursor: pointer;">
-                    <label for="csv-save-to-crm" style="font-size: 0.78rem; font-weight: 600; color: #fff; cursor: pointer;">
-                        Automatically synchronize contacts into CRM Leads pipeline (updates existing records, creates new leads)
-                    </label>
-                </div>
-
-                <!-- 8. Campaign Results Status Box (Appears after submission) -->
-                <div id="csv-campaign-result-box" style="display: none; padding: 0.85rem 1rem; border-radius: 10px;">
-                    <!-- Rendered by JS -->
+                    <div id="csv-campaign-result-box" style="display: none; padding: 0.85rem 1rem; border-radius: 10px;"></div>
                 </div>
             </div>
 
-            <!-- Modal Action Footer -->
-            <div class="modal-footer" style="border-top: 1px solid var(--border-color); padding-top: 0.85rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-                <button type="button" class="btn btn-secondary" onclick="closeEmailCsvCampaignModal()">Cancel</button>
+            <!-- Sticky Wizard Action Footer -->
+            <div class="modal-footer" style="border-top: 1px solid var(--border-color); padding-top: 0.85rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.6rem;">
                 <div style="display: flex; gap: 0.5rem; align-items: center;">
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="resetEmailCsvModal()" style="font-size: 0.75rem;">
-                        <i class="fa-solid fa-rotate-left"></i> Reset Form
+                    <button type="button" class="btn btn-secondary" onclick="closeEmailCsvCampaignModal()">Cancel</button>
+                    <button type="button" class="btn btn-secondary" id="btn-wizard-prev" style="display: none;" onclick="prevCampaignWizardStep()">
+                        <i class="fa-solid fa-arrow-left"></i> Back
                     </button>
-                    <button type="button" class="btn btn-primary" id="btn-submit-csv-campaign" style="background: linear-gradient(135deg, #10b981, #059669); border: none; font-weight: 700; padding: 0.55rem 1.4rem;" onclick="submitEmailCsvCampaign()">
-                        <i class="fa-solid fa-rocket" id="csv-submit-btn-icon"></i> <span id="csv-submit-btn-label">Launch Broadcast Campaign</span>
+                </div>
+
+                <div id="wizard-footer-status" style="font-size: 0.76rem; color: #94a3b8; font-weight: 600;">
+                    Step 1 of 3 • Choose your contacts
+                </div>
+
+                <div style="display: flex; gap: 0.5rem; align-items: center;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="resetEmailCsvModal()" style="font-size: 0.74rem;">
+                        <i class="fa-solid fa-rotate-left"></i> Reset
+                    </button>
+                    <button type="button" class="btn btn-primary" id="btn-wizard-next" style="background: linear-gradient(135deg, #0ea5e9, #2563eb); border: none; font-weight: 700; padding: 0.55rem 1.3rem;" onclick="nextCampaignWizardStep()">
+                        <span id="wizard-next-label">Next: Craft Message</span> <i class="fa-solid fa-arrow-right"></i>
+                    </button>
+                    <button type="button" class="btn btn-primary" id="btn-submit-csv-campaign" style="display: none; background: linear-gradient(135deg, #10b981, #059669); border: none; font-weight: 700; padding: 0.55rem 1.45rem; box-shadow: 0 4px 16px rgba(16,185,129,0.35);" onclick="submitEmailCsvCampaign()">
+                        <i class="fa-solid fa-rocket" id="csv-submit-btn-icon"></i> <span id="csv-submit-btn-label">Launch Broadcast Blast</span>
                     </button>
                 </div>
             </div>
@@ -3223,7 +3430,7 @@
     <!-- Toast Notification Container (Positioned top-right to prevent overlap with floating triggers) -->
     <div id="toast-container" style="position: fixed; top: 1.5rem; right: 1.5rem; z-index: 10050; display: flex; flex-direction: column; gap: 0.5rem; pointer-events: none;"></div>
 
-    <script src="/static/js/dashboard.js?v=1.0.6"></script>
+    <script src="/static/js/dashboard.js?v=1.0.7"></script>
 
     <!-- Floating AI Support Copilot Trigger & Drawer -->
     <div id="floating-copilot-container">

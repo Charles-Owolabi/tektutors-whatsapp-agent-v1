@@ -235,14 +235,25 @@ class BroadcastEmailSendRequest(BaseModel):
     cta_text: Optional[str] = "Enroll Now"
     cta_url: Optional[str] = "https://tektutors.com.ng/registration"
     custom_recipients: Optional[List[Dict[str, Any]]] = None
+    contact_list_id: Optional[int] = None
     sender_id: Optional[Union[int, str]] = None
 
 class EmailCsvPreviewRequest(BaseModel):
     csv_text: Optional[str] = None
+    list_name: Optional[str] = None
+    save_list: bool = True
+
+class EmailContactListCreate(BaseModel):
+    name: str
+    filename: Optional[str] = None
+    source_type: str = "csv_upload"
+    contacts: List[Dict[str, Any]]
 
 class EmailCsvCampaignRequest(BaseModel):
     recipients: Optional[List[Dict[str, Any]]] = None
     csv_text: Optional[str] = None
+    contact_list_id: Optional[int] = None
+    contact_list_ids: Optional[List[int]] = None
     action: str = "broadcast"  # broadcast | drip_enroll | import_crm
     template_id: Optional[str] = None
     subject: Optional[str] = None

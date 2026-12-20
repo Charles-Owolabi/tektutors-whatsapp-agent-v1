@@ -4751,6 +4751,297 @@ textarea.form-control {
     box-shadow: 0 0 20px var(--primary-glow) !important;
 }
 
+/* =========================================================================
+   EMAIL HUB QUICK-START, SAVED CSV LISTS & 3-STEP GUIDED CAMPAIGN WIZARD
+   ========================================================================= */
+.email-quickstart-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.9rem;
+    margin-top: 1rem;
+}
+
+.email-quickstart-card {
+    background: linear-gradient(145deg, rgba(15, 23, 42, 0.85), rgba(30, 41, 59, 0.55));
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    padding: 1.05rem 1.15rem;
+    cursor: pointer;
+    transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    display: flex;
+    align-items: center;
+    gap: 0.95rem;
+    position: relative;
+    overflow: hidden;
+}
+
+.email-quickstart-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(56, 189, 248, 0.45);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+
+.email-quickstart-card.primary-launch {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(14, 165, 233, 0.1), rgba(15, 23, 42, 0.92));
+    border-color: rgba(16, 185, 129, 0.45);
+    box-shadow: 0 6px 22px rgba(16, 185, 129, 0.14);
+}
+
+.email-quickstart-card.primary-launch:hover {
+    border-color: #10b981;
+    box-shadow: 0 12px 30px rgba(16, 185, 129, 0.24);
+}
+
+.email-quickstart-icon {
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.25rem;
+    flex-shrink: 0;
+}
+
+.email-hub-jump-bar {
+    display: flex;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+    margin-top: 1rem;
+    padding: 0.45rem;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 12px;
+}
+
+.email-jump-pill {
+    background: transparent;
+    border: 1px solid transparent;
+    color: #94a3b8;
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 0.42rem 0.85rem;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.18s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.email-jump-pill:hover,
+.email-jump-pill.active {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: #fff;
+}
+
+/* Saved CSV Contact List Cards */
+.saved-csv-lists-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 0.85rem;
+}
+
+.saved-csv-card {
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 12px;
+    padding: 0.95rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    transition: all 0.2s ease;
+    position: relative;
+}
+
+.saved-csv-card:hover {
+    border-color: rgba(56, 189, 248, 0.42);
+    background: rgba(15, 23, 42, 0.92);
+    transform: translateY(-1px);
+}
+
+.saved-csv-card.selectable {
+    cursor: pointer;
+}
+
+.saved-csv-card.selected {
+    border-color: #10b981;
+    background: linear-gradient(145deg, rgba(16, 185, 129, 0.15), rgba(15, 23, 42, 0.92));
+    box-shadow: 0 0 0 1px #10b981, 0 8px 22px rgba(16, 185, 129, 0.18);
+}
+
+/* 3-Step Campaign Wizard Stepper */
+.campaign-wizard-stepper {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.65rem;
+    padding: 0.75rem 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.wizard-step-pill {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.6rem 0.85rem;
+    border-radius: 11px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    cursor: pointer;
+    transition: all 0.2s ease;
+    text-align: left;
+}
+
+.wizard-step-pill:hover {
+    border-color: rgba(56, 189, 248, 0.35);
+}
+
+.wizard-step-pill.active {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(56, 189, 248, 0.12));
+    border-color: #10b981;
+    box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.45);
+}
+
+.wizard-step-pill.completed {
+    border-color: rgba(34, 197, 94, 0.38);
+    background: rgba(34, 197, 94, 0.08);
+}
+
+.wizard-step-num {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.09);
+    color: #94a3b8;
+    font-weight: 800;
+    font-size: 0.78rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.wizard-step-pill.active .wizard-step-num {
+    background: #10b981;
+    color: #032216;
+}
+
+.wizard-step-pill.completed .wizard-step-num {
+    background: rgba(34, 197, 94, 0.25);
+    color: #4ade80;
+}
+
+/* Source Tabs inside Step 1 */
+.wizard-source-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.65rem;
+}
+
+.wizard-source-tab {
+    background: rgba(15, 23, 42, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 11px;
+    padding: 0.75rem 0.9rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    transition: all 0.2s ease;
+    text-align: left;
+    color: #cbd5e1;
+}
+
+.wizard-source-tab:hover {
+    border-color: rgba(56, 189, 248, 0.45);
+    color: #fff;
+}
+
+.wizard-source-tab.active {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: #38bdf8;
+    color: #fff;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.4);
+}
+
+.crm-segment-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.75rem;
+}
+
+.crm-segment-card {
+    background: rgba(15, 23, 42, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 12px;
+    padding: 0.9rem 1rem;
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    transition: all 0.2s ease;
+}
+
+.crm-segment-card:hover {
+    border-color: rgba(56, 189, 248, 0.45);
+}
+
+.crm-segment-card.active {
+    border-color: #10b981;
+    background: rgba(16, 185, 129, 0.12);
+    box-shadow: 0 0 0 1px #10b981;
+}
+
+.wizard-broadcast-studio {
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: 1rem;
+    align-items: start;
+}
+
+.wizard-token-chip {
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    color: #7dd3fc;
+    border-radius: 6px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.16rem 0.45rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.wizard-token-chip:hover {
+    background: rgba(56, 189, 248, 0.25);
+    color: #fff;
+}
+
+.wizard-review-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.85rem;
+}
+
+.wizard-review-card {
+    background: rgba(15, 23, 42, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 12px;
+    padding: 0.95rem 1.05rem;
+}
+
+@media (max-width: 960px) {
+    .email-quickstart-grid,
+    .campaign-wizard-stepper,
+    .wizard-source-tabs,
+    .wizard-broadcast-studio,
+    .wizard-review-grid,
+    .crm-segment-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+
 
 
 

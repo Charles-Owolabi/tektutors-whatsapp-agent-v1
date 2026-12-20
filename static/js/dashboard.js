@@ -2574,11 +2574,155 @@ window.currentEditingSenderId = null;
 async function loadEmailHub() {
     await Promise.all([
         fetchEmailStats(),
+        loadSavedEmailContactLists(),
         fetchEmailTemplates(),
         fetchEmailLogs(),
         loadScheduledEmails(),
         loadEmailSenders()
     ]);
+}
+
+function scrollEmailHubSection(sectionId, btnEl) {
+    document.querySelectorAll('.email-jump-pill').forEach(el => el.classList.remove('active'));
+    if (btnEl) btnEl.classList.add('active');
+    const target = document.getElementById(sectionId);
+    if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+}
+
+window.savedEmailContactLists = [];
+
+async function loadSavedEmailContactLists() {
+    try {
+        const res = await fetch('/api/emails/contact-lists');
+        if (!res.ok) return [];
+        const data = await res.json();
+        const lists = data.lists || [];
+        window.savedEmailContactLists = lists;
+
+        const hubBadge = document.getElementById('email-saved-lists-count-badge');
+        if (hubBadge) hubBadge.innerText = `${lists.length} ${lists.length === 1 ? 'List' : 'Lists'}`;
+        const wizBadge = document.getElementById('wiz-saved-lists-badge');
+        if (wizBadge) wizBadge.innerText = lists.length;
+
+        renderEmailHubSavedLists(lists);
+        renderWizardSavedLists();
+        populateComposerSavedListOptions(lists);
+        return lists;
+    } catch (err) {
+        console.error('Error loading saved CSV contact lists:', err);
+        return [];
+    }
+}
+
+function populateComposerSavedListOptions(lists) {
+    const sel = document.getElementById('composer-target-audience');
+    if (!sel) return;
+    const prevVal = sel.value;
+    const existingGroup = sel.querySelector('optgroup[data-saved-lists="true"]');
+    if (existingGroup) existingGroup.remove();
+
+    if (lists && lists.length > 0) {
+        const grp = document.createElement('optgroup');
+        grp.label = '📂 Previously Uploaded CSV Lists';
+        grp.setAttribute('data-saved-lists', 'true');
+        lists.forEach(item => {
+            const opt = document.createElement('option');
+            opt.value = `list:${item.id}`;
+            opt.textContent = `📁 ${item.name} (${item.valid_count} contacts)`;
+            grp.appendChild(opt);
+        });
+        sel.appendChild(grp);
+    }
+    if (prevVal) sel.value = prevVal;
+}
+
+function renderEmailHubSavedLists(lists) {
+    const grid = document.getElementById('email-hub-saved-lists-grid');
+    if (!grid) return;
+
+    if (!lists || lists.length === 0) {
+        grid.innerHTML = `
+            <div style="grid-column: 1 / -1; text-align: center; padding: 1.4rem 1rem; border: 1px dashed rgba(255,255,255,0.14); border-radius: 12px; background: rgba(0,0,0,0.2);">
+                <div style="font-size: 1.6rem; color: #38bdf8; margin-bottom: 0.4rem;"><i class="fa-solid fa-file-csv"></i></div>
+                <div style="font-weight: 700; color: #fff; font-size: 0.88rem;">No CSV Contact Lists Saved Yet</div>
+                <p style="font-size: 0.76rem; color: var(--text-muted); margin: 0.25rem 0 0.75rem 0;">Upload any CSV or Excel file once and it will stay saved here for 1-click reuse in future campaigns.</p>
+                <button type="button" class="btn btn-sm btn-primary" style="background: linear-gradient(135deg, #10b981, #059669); border: none;" onclick="openEmailCsvCampaignModal({ sourceTab: 'upload' })">
+                    <i class="fa-solid fa-cloud-arrow-up"></i> Upload Your First CSV List
+                </button>
+            </div>
+        `;
+        return;
+    }
+
+    grid.innerHTML = lists.map(item => {
+        const samples = (item.sample_emails || []).slice(0, 2).map(e => escapeHtml(e)).join(', ');
+        const safeName = escapeHtml(item.name || 'Saved List');
+        const safeFile = escapeHtml(item.filename || (item.source_type === 'pasted' ? 'Pasted list' : 'CSV upload'));
+        const lastUsedText = item.last_used_at ? `Last used ${escapeHtml(item.last_used_at)}` : `Uploaded ${escapeHtml(item.created_at || '')}`;
+        return `
+            <div class="saved-csv-card">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem;">
+                    <div style="min-width: 0;">
+                        <div style="font-weight: 700; color: #fff; font-size: 0.88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${safeName}">
+                            <i class="fa-solid fa-file-csv" style="color: #10b981; margin-right: 5px;"></i>${safeName}
+                        </div>
+                        <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">${safeFile} • ${lastUsedText}</div>
+                    </div>
+                    <span class="badge" style="background: rgba(16,185,129,0.2); color: #4ade80; font-weight: 700; white-space: nowrap;">
+                        ${item.valid_count || 0} contacts
+                    </span>
+                </div>
+                ${samples ? `<div style="font-size: 0.71rem; color: #94a3b8; font-family: monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${samples}${item.valid_count > 2 ? ` +${item.valid_count - 2} more` : ''}</div>` : ''}
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; margin-top: 0.15rem;">
+                    <button type="button" class="btn btn-sm btn-primary" style="flex: 1; background: linear-gradient(135deg, #10b981, #059669); border: none; font-size: 0.74rem; font-weight: 700; padding: 0.36rem 0.65rem;" onclick="useSavedContactListInCampaign(${item.id})">
+                        <i class="fa-solid fa-rocket"></i> Use in Campaign
+                    </button>
+                    <button type="button" class="btn btn-sm btn-secondary" style="font-size: 0.72rem; padding: 0.36rem 0.55rem;" title="Rename list" data-list-name="${safeName}" onclick="renameSavedContactList(${item.id}, this.dataset.listName)">
+                        <i class="fa-solid fa-pen"></i>
+                    </button>
+                    <button type="button" class="btn btn-sm btn-secondary" style="font-size: 0.72rem; padding: 0.36rem 0.55rem; color: #f87171; border-color: rgba(239,68,68,0.3);" title="Delete list" data-list-name="${safeName}" onclick="deleteSavedContactList(${item.id}, this.dataset.listName)">
+                        <i class="fa-solid fa-trash-can"></i>
+                    </button>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function useSavedContactListInCampaign(listId) {
+    openEmailCsvCampaignModal({ sourceTab: 'saved', preselectListId: listId });
+}
+
+async function renameSavedContactList(listId, currentName) {
+    const newName = prompt('Enter a new name for this CSV contact list:', currentName || '');
+    if (!newName || !newName.trim() || newName.trim() === currentName) return;
+    try {
+        const res = await fetch(`/api/emails/contact-lists/${listId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: newName.trim() })
+        });
+        if (!res.ok) throw new Error('Could not rename contact list');
+        showToast('Contact list renamed!', 'success');
+        await loadSavedEmailContactLists();
+    } catch (err) {
+        showToast(err.message || 'Rename failed', 'error');
+    }
+}
+
+async function deleteSavedContactList(listId, listName) {
+    if (!confirm(`Delete saved contact list "${listName}"? Previously sent email logs will not be affected.`)) return;
+    try {
+        const res = await fetch(`/api/emails/contact-lists/${listId}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error('Could not delete contact list');
+        window.selectedSavedListIds = (window.selectedSavedListIds || []).filter(id => id !== listId);
+        showToast('Saved CSV list deleted.', 'info');
+        await loadSavedEmailContactLists();
+    } catch (err) {
+        showToast(err.message || 'Delete failed', 'error');
+    }
 }
 
 async function fetchEmailStats() {
@@ -4819,31 +4963,605 @@ window.currentEmailCsvStrategy = 'broadcast';
 window.parsedEmailCsvData = null;
 let csvPasteDebounceTimeout = null;
 
-// State for email file campaigns
+// State for Guided 3-Step Email Campaign Studio
 window.selectedDripDuration = 30;
 window.currentEmailCsvStrategy = 'broadcast';
 window.parsedEmailCsvData = null;
+window.campaignWizardStep = 1;
+window.campaignAudienceSource = 'saved';
+window.selectedSavedListIds = [];
+window.wizardLoadedRecipients = [];
+window.wizardSelectedEmails = new Set();
+window.wizardAudienceLabel = '';
+window.selectedWizardCrmSegment = null;
+window.csvBroadcastPreviewTimer = null;
 
-function openEmailCsvCampaignModal() {
+async function openEmailCsvCampaignModal(options = {}) {
     const modal = document.getElementById('email-csv-campaign-modal');
     if (!modal) return;
 
     modal.style.display = 'flex';
-    resetEmailCsvModal();
+    resetEmailCsvModal(false);
 
     // Default duration to 30 days (1 month)
     setDripDuration(30);
 
-    // Populate strategic templates in dropdown
-    populateEmailCsvTemplates();
-
-    // Setup Drag and Drop events once
+    // Populate templates, senders, saved lists, and live CRM counts
     setupEmailCsvDropzoneEvents();
+    const [savedLists] = await Promise.all([
+        loadSavedEmailContactLists(),
+        loadWizardAudienceCounts(),
+        populateEmailCsvTemplates(),
+        (window.emailSenders && window.emailSenders.length ? Promise.resolve() : loadEmailSenders())
+    ]);
+
+    if (options && options.preselectListId) {
+        setCampaignAudienceSourceTab('saved');
+        await toggleSavedListSelectionInWizard(options.preselectListId, true);
+    } else if (options && options.sourceTab) {
+        setCampaignAudienceSourceTab(options.sourceTab);
+    } else {
+        // Smart default: show Saved CSV Lists if user already has uploaded CSVs, else Upload tab
+        setCampaignAudienceSourceTab((savedLists && savedLists.length > 0) ? 'saved' : 'upload');
+    }
+
+    goToCampaignWizardStep(1);
+    updateCsvBroadcastPreview();
 }
 
 function closeEmailCsvCampaignModal() {
     const modal = document.getElementById('email-csv-campaign-modal');
     if (modal) modal.style.display = 'none';
+}
+
+async function loadWizardAudienceCounts() {
+    try {
+        const res = await fetch('/api/emails/audience-counts');
+        if (!res.ok) return;
+        const data = await res.json();
+        const crm = data.crm || {};
+        ['all', 'hot', 'qualified', 'new'].forEach(seg => {
+            const el = document.getElementById(`crm-seg-count-${seg}`);
+            if (el) el.innerText = `${crm[seg] || 0} leads`;
+        });
+    } catch (err) {
+        console.error('Error loading audience counts:', err);
+    }
+}
+
+function setCampaignAudienceSourceTab(tab) {
+    window.campaignAudienceSource = tab;
+    ['saved', 'upload', 'crm'].forEach(t => {
+        const tabBtn = document.getElementById(`wiz-src-tab-${t}`);
+        const panel = document.getElementById(`wiz-source-panel-${t}`);
+        if (tabBtn) tabBtn.classList.toggle('active', t === tab);
+        if (panel) panel.style.display = t === tab ? 'block' : 'none';
+    });
+    if (tab === 'saved') {
+        renderWizardSavedLists();
+    }
+}
+
+function renderWizardSavedLists() {
+    const container = document.getElementById('wiz-saved-lists-container');
+    if (!container) return;
+
+    const allLists = window.savedEmailContactLists || [];
+    const searchVal = (document.getElementById('wiz-saved-list-search')?.value || '').trim().toLowerCase();
+    const filtered = searchVal
+        ? allLists.filter(l =>
+            (l.name || '').toLowerCase().includes(searchVal) ||
+            (l.filename || '').toLowerCase().includes(searchVal) ||
+            (l.sample_emails || []).some(e => e.toLowerCase().includes(searchVal))
+        )
+        : allLists;
+
+    if (!allLists.length) {
+        container.innerHTML = `
+            <div style="grid-column: 1 / -1; text-align: center; padding: 1.5rem 1rem; border: 1px dashed rgba(255,255,255,0.14); border-radius: 10px;">
+                <div style="font-size: 1.5rem; color: #38bdf8; margin-bottom: 0.35rem;"><i class="fa-solid fa-folder-open"></i></div>
+                <div style="font-weight: 700; color: #fff; font-size: 0.85rem;">No previously uploaded CSV lists yet</div>
+                <p style="font-size: 0.74rem; color: var(--text-muted); margin: 0.25rem 0 0.7rem 0;">Upload a CSV or Excel file once — it will automatically appear here for future campaigns.</p>
+                <button type="button" class="btn btn-sm btn-primary" style="background: linear-gradient(135deg, #10b981, #059669); border: none;" onclick="setCampaignAudienceSourceTab('upload')">
+                    <i class="fa-solid fa-cloud-arrow-up"></i> Upload a CSV File Now
+                </button>
+            </div>
+        `;
+        return;
+    }
+
+    if (!filtered.length) {
+        container.innerHTML = '<div class="empty-state" style="grid-column: 1 / -1; padding: 1rem;">No saved CSV lists match your search.</div>';
+        return;
+    }
+
+    const selectedIds = window.selectedSavedListIds || [];
+    container.innerHTML = filtered.map(item => {
+        const isSelected = selectedIds.includes(item.id);
+        const samples = (item.sample_emails || []).slice(0, 2).map(e => escapeHtml(e)).join(', ');
+        return `
+            <div class="saved-csv-card selectable ${isSelected ? 'selected' : ''}" onclick="toggleSavedListSelectionInWizard(${item.id})">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem;">
+                    <div style="display: flex; align-items: center; gap: 0.5rem; min-width: 0;">
+                        <input type="checkbox" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation(); toggleSavedListSelectionInWizard(${item.id});" style="width: 16px; height: 16px; accent-color: #10b981; cursor: pointer; flex-shrink: 0;">
+                        <div style="min-width: 0;">
+                            <div style="font-weight: 700; color: #fff; font-size: 0.84rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(item.name || 'Saved List')}</div>
+                            <div style="font-size: 0.69rem; color: var(--text-muted);">${escapeHtml(item.filename || 'Uploaded CSV')} • ${escapeHtml(item.created_at || '')}</div>
+                        </div>
+                    </div>
+                    <span class="badge" style="background: ${isSelected ? 'rgba(16,185,129,0.28)' : 'rgba(56,189,248,0.16)'}; color: ${isSelected ? '#4ade80' : '#7dd3fc'}; font-weight: 700; white-space: nowrap;">
+                        ${item.valid_count || 0} contacts
+                    </span>
+                </div>
+                ${samples ? `<div style="font-size: 0.7rem; color: #94a3b8; font-family: monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 1.5rem;">${samples}${item.valid_count > 2 ? ` +${item.valid_count - 2} more` : ''}</div>` : ''}
+            </div>
+        `;
+    }).join('');
+}
+
+async function toggleSavedListSelectionInWizard(listId, forceExclusive = false) {
+    const current = window.selectedSavedListIds || [];
+    if (forceExclusive) {
+        window.selectedSavedListIds = [listId];
+    } else if (current.includes(listId)) {
+        window.selectedSavedListIds = current.filter(id => id !== listId);
+    } else {
+        window.selectedSavedListIds = [...current, listId];
+    }
+
+    window.selectedWizardCrmSegment = null;
+    document.querySelectorAll('.crm-segment-card').forEach(el => el.classList.remove('active'));
+    renderWizardSavedLists();
+
+    if (!window.selectedSavedListIds.length) {
+        setWizardLoadedRecipients([], { label: '', totalRows: 0, invalidCount: 0 });
+        return;
+    }
+
+    const previewContainer = document.getElementById('email-csv-preview-container');
+    const tableBody = document.getElementById('csv-preview-table-body');
+    if (previewContainer) previewContainer.style.display = 'block';
+    if (tableBody) tableBody.innerHTML = '<tr><td colspan="6" class="text-center text-muted"><i class="fa-solid fa-spinner fa-spin"></i> Loading saved CSV contacts...</td></tr>';
+
+    try {
+        const fetched = await Promise.all(
+            window.selectedSavedListIds.map(id =>
+                fetch(`/api/emails/contact-lists/${id}`).then(r => {
+                    if (!r.ok) throw new Error('Failed to load saved CSV list');
+                    return r.json();
+                })
+            )
+        );
+        const seen = new Set();
+        const merged = [];
+        const names = [];
+        fetched.forEach(listObj => {
+            names.push(listObj.name || listObj.filename || `List #${listObj.id}`);
+            (listObj.valid_recipients || []).forEach(c => {
+                const em = (c.email || '').trim().toLowerCase();
+                if (em && !seen.has(em)) {
+                    seen.add(em);
+                    merged.push({ ...c, email: em });
+                }
+            });
+        });
+
+        const label = names.length === 1 ? `Saved CSV: ${names[0]}` : `${names.length} Saved Lists (${names.join(', ')})`;
+        setWizardLoadedRecipients(merged, { label, totalRows: merged.length, invalidCount: 0 });
+        showToast(`Loaded ${merged.length} unique contacts from ${names.length === 1 ? names[0] : `${names.length} saved CSV lists`}!`, 'success');
+    } catch (err) {
+        console.error('Error loading saved CSV list:', err);
+        showToast('Could not load saved CSV contacts: ' + err.message, 'error');
+    }
+}
+
+async function selectWizardCrmSegment(segment) {
+    window.selectedWizardCrmSegment = segment;
+    window.selectedSavedListIds = [];
+    renderWizardSavedLists();
+
+    document.querySelectorAll('.crm-segment-card').forEach(el => el.classList.remove('active'));
+    const activeCard = document.getElementById(`crm-seg-${segment}`);
+    if (activeCard) activeCard.classList.add('active');
+
+    const previewContainer = document.getElementById('email-csv-preview-container');
+    const tableBody = document.getElementById('csv-preview-table-body');
+    if (previewContainer) previewContainer.style.display = 'block';
+    if (tableBody) tableBody.innerHTML = '<tr><td colspan="6" class="text-center text-muted"><i class="fa-solid fa-spinner fa-spin"></i> Loading CRM contacts...</td></tr>';
+
+    try {
+        const res = await fetch(`/api/emails/crm-recipients?segment=${encodeURIComponent(segment)}`);
+        if (!res.ok) throw new Error('Failed to load CRM recipients');
+        const data = await res.json();
+        const segNames = {
+            all: 'CRM: All Leads',
+            hot: 'CRM: Hot Prospects',
+            qualified: 'CRM: Qualified Leads',
+            new: 'CRM: New Inquiries'
+        };
+        const recipients = data.valid_recipients || [];
+        setWizardLoadedRecipients(recipients, {
+            label: segNames[segment] || `CRM (${segment})`,
+            totalRows: recipients.length,
+            invalidCount: 0
+        });
+        if (!recipients.length) {
+            showToast(`No CRM leads with valid emails found in "${segNames[segment] || segment}".`, 'warning');
+        } else {
+            showToast(`Loaded ${recipients.length} contacts from ${segNames[segment] || segment}!`, 'success');
+        }
+    } catch (err) {
+        console.error('Error loading CRM recipients:', err);
+        showToast('Error loading CRM leads: ' + err.message, 'error');
+    }
+}
+
+function setWizardLoadedRecipients(recipients, meta = {}) {
+    window.wizardLoadedRecipients = recipients || [];
+    window.wizardSelectedEmails = new Set((recipients || []).map(r => (r.email || '').trim().toLowerCase()).filter(Boolean));
+    window.wizardAudienceLabel = meta.label || 'Selected Contacts';
+    window.parsedEmailCsvData = {
+        total_rows: meta.totalRows ?? recipients.length,
+        valid_count: recipients.length,
+        invalid_count: meta.invalidCount ?? 0,
+        columns_detected: meta.columnsDetected || {},
+        valid_recipients: recipients
+    };
+
+    const previewContainer = document.getElementById('email-csv-preview-container');
+    if (previewContainer) {
+        previewContainer.style.display = recipients.length > 0 ? 'block' : 'none';
+    }
+
+    const fileBadge = document.getElementById('csv-preview-file-badge');
+    const totalBadge = document.getElementById('csv-preview-total-badge');
+    const invalidBadge = document.getElementById('csv-preview-invalid-badge');
+    const colBar = document.getElementById('csv-detected-columns-bar');
+
+    if (fileBadge) fileBadge.innerText = window.wizardAudienceLabel;
+    if (totalBadge) totalBadge.innerText = `${meta.totalRows ?? recipients.length} Loaded`;
+    if (invalidBadge) {
+        const inv = meta.invalidCount || 0;
+        invalidBadge.style.display = inv > 0 ? 'inline-block' : 'none';
+        invalidBadge.innerText = `⚠️ ${inv} Invalid`;
+    }
+    if (colBar) {
+        const entries = Object.entries(meta.columnsDetected || {});
+        if (entries.length > 0) {
+            colBar.style.display = 'flex';
+            colBar.innerHTML = '<span>Detected Fields:</span> ' + entries
+                .map(([col, label]) => `<span class="badge" style="background: rgba(16,185,129,0.15); color: #10b981; font-size: 0.68rem;"><i class="fa-solid fa-check"></i> ${escapeHtml(col)} (${escapeHtml(label)})</span>`)
+                .join(' ');
+        } else {
+            colBar.style.display = 'none';
+        }
+    }
+
+    renderWizardRecipientsTable();
+    updateWizardFooterAndStepper();
+}
+
+function getSelectedWizardRecipients() {
+    const loaded = window.wizardLoadedRecipients || [];
+    const selectedSet = window.wizardSelectedEmails || new Set();
+    return loaded.filter(r => selectedSet.has((r.email || '').trim().toLowerCase()));
+}
+
+function toggleWizardRecipientEmail(email, checked) {
+    const clean = (email || '').trim().toLowerCase();
+    if (!clean) return;
+    if (checked) {
+        window.wizardSelectedEmails.add(clean);
+    } else {
+        window.wizardSelectedEmails.delete(clean);
+    }
+    updateWizardRecipientBadges();
+    updateWizardFooterAndStepper();
+}
+
+function toggleAllWizardRecipients(selectAll) {
+    const searchVal = (document.getElementById('csv-recipient-search')?.value || '').trim().toLowerCase();
+    const list = (window.wizardLoadedRecipients || []).filter(r => {
+        if (!searchVal) return true;
+        return (r.email || '').toLowerCase().includes(searchVal) || (r.name || '').toLowerCase().includes(searchVal);
+    });
+    list.forEach(r => {
+        const em = (r.email || '').trim().toLowerCase();
+        if (!em) return;
+        if (selectAll) window.wizardSelectedEmails.add(em);
+        else window.wizardSelectedEmails.delete(em);
+    });
+    renderWizardRecipientsTable();
+    updateWizardFooterAndStepper();
+}
+
+function updateWizardRecipientBadges() {
+    const selectedCount = getSelectedWizardRecipients().length;
+    const totalCount = (window.wizardLoadedRecipients || []).length;
+    const validBadge = document.getElementById('csv-preview-valid-badge');
+    if (validBadge) validBadge.innerText = `✅ ${selectedCount} of ${totalCount} Selected`;
+    const masterCb = document.getElementById('csv-select-all-checkbox');
+    if (masterCb) masterCb.checked = totalCount > 0 && selectedCount === totalCount;
+}
+
+function renderWizardRecipientsTable() {
+    const tableBody = document.getElementById('csv-preview-table-body');
+    if (!tableBody) return;
+
+    updateWizardRecipientBadges();
+    const loaded = window.wizardLoadedRecipients || [];
+    if (!loaded.length) {
+        tableBody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">Choose a saved CSV list, upload a file, or pick CRM leads above.</td></tr>';
+        return;
+    }
+
+    const searchVal = (document.getElementById('csv-recipient-search')?.value || '').trim().toLowerCase();
+    const filtered = searchVal
+        ? loaded.filter(r =>
+            (r.email || '').toLowerCase().includes(searchVal) ||
+            (r.name || '').toLowerCase().includes(searchVal) ||
+            (r.course || '').toLowerCase().includes(searchVal)
+        )
+        : loaded;
+
+    if (!filtered.length) {
+        tableBody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No contacts match your search filter.</td></tr>';
+        return;
+    }
+
+    const slice = filtered.slice(0, 50);
+    tableBody.innerHTML = slice.map(r => {
+        const em = (r.email || '').trim().toLowerCase();
+        const isChecked = window.wizardSelectedEmails.has(em);
+        return `
+            <tr style="${isChecked ? '' : 'opacity: 0.48;'}">
+                <td><input type="checkbox" ${isChecked ? 'checked' : ''} data-email="${escapeHtml(em)}" onchange="toggleWizardRecipientEmail(this.dataset.email, this.checked)" style="accent-color: #10b981; cursor: pointer;"></td>
+                <td style="font-family: monospace; font-weight: 600; color: #38bdf8;">${escapeHtml(em)}</td>
+                <td style="color: #fff; font-weight: 500;">${escapeHtml(r.name || 'Student')}</td>
+                <td><span class="badge" style="background: rgba(245,158,11,0.15); color: #fbbf24; font-size: 0.68rem;">${escapeHtml(r.course || 'General Track')}</span></td>
+                <td style="font-family: monospace; font-size: 0.72rem; color: #94a3b8;">${escapeHtml(r.phone || '—')}</td>
+                <td><span class="badge" style="background: rgba(34,197,94,0.18); color: #4ade80; font-size: 0.66rem;">${isChecked ? 'Included' : 'Skipped'}</span></td>
+            </tr>
+        `;
+    }).join('') + (filtered.length > 50 ? `<tr><td colspan="6" class="text-center text-muted" style="font-size: 0.72rem;">Showing first 50 of ${filtered.length} matching contacts (all selected contacts will be included).</td></tr>` : '');
+}
+
+function goToCampaignWizardStep(step) {
+    const target = Math.max(1, Math.min(3, parseInt(step, 10) || 1));
+
+    // Validate before moving forward from Step 1
+    if (target > 1) {
+        const selected = getSelectedWizardRecipients();
+        const pasteText = document.getElementById('email-csv-paste-input')?.value?.trim();
+        if (!selected.length && !pasteText) {
+            showToast('Please select a saved CSV list, upload a file, or pick CRM leads first.', 'warning');
+            return;
+        }
+    }
+
+    // Validate before moving to Step 3 for broadcast
+    if (target === 3 && (window.currentEmailCsvStrategy || 'broadcast') === 'broadcast') {
+        const subject = document.getElementById('csv-email-subject')?.value?.trim();
+        const body = document.getElementById('csv-email-body')?.value?.trim();
+        if (!subject || !body) {
+            showToast('Please enter a subject line and email message (or pick a template).', 'warning');
+            return;
+        }
+    }
+
+    window.campaignWizardStep = target;
+    [1, 2, 3].forEach(s => {
+        const pane = document.getElementById(`campaign-wizard-step-${s}`);
+        if (pane) pane.style.display = s === target ? 'flex' : 'none';
+    });
+
+    if (target === 2) {
+        setEmailCsvStrategy(window.currentEmailCsvStrategy || 'broadcast');
+        if ((window.currentEmailCsvStrategy || 'broadcast') === 'broadcast') {
+            updateCsvBroadcastPreview();
+        }
+    } else if (target === 3) {
+        populateCampaignWizardReview();
+    }
+
+    updateWizardFooterAndStepper();
+}
+
+function nextCampaignWizardStep() {
+    goToCampaignWizardStep((window.campaignWizardStep || 1) + 1);
+}
+
+function prevCampaignWizardStep() {
+    goToCampaignWizardStep((window.campaignWizardStep || 1) - 1);
+}
+
+function updateWizardFooterAndStepper() {
+    const step = window.campaignWizardStep || 1;
+    const selectedCount = getSelectedWizardRecipients().length;
+    const strategy = window.currentEmailCsvStrategy || 'broadcast';
+
+    [1, 2, 3].forEach(s => {
+        const pill = document.getElementById(`wizard-pill-${s}`);
+        const num = document.getElementById(`wizard-num-${s}`);
+        if (!pill) return;
+        pill.classList.toggle('active', s === step);
+        pill.classList.toggle('completed', s < step);
+        if (num) {
+            num.innerHTML = s < step ? '<i class="fa-solid fa-check"></i>' : String(s);
+        }
+    });
+
+    const pill1Sub = document.getElementById('wizard-pill-1-sub');
+    if (pill1Sub) {
+        pill1Sub.innerText = selectedCount > 0 ? `${selectedCount} contacts selected` : 'Saved CSV, Upload, or CRM';
+    }
+
+    const prevBtn = document.getElementById('btn-wizard-prev');
+    const nextBtn = document.getElementById('btn-wizard-next');
+    const nextLabel = document.getElementById('wizard-next-label');
+    const submitBtn = document.getElementById('btn-submit-csv-campaign');
+    const footerStatus = document.getElementById('wizard-footer-status');
+
+    if (prevBtn) prevBtn.style.display = step > 1 ? 'inline-flex' : 'none';
+    if (nextBtn) nextBtn.style.display = step < 3 ? 'inline-flex' : 'none';
+    if (submitBtn) submitBtn.style.display = step === 3 ? 'inline-flex' : 'none';
+
+    if (nextLabel) {
+        nextLabel.innerText = step === 1 ? 'Next: Campaign & Message' : 'Next: Review & Launch';
+    }
+    if (footerStatus) {
+        const stratName = strategy === 'drip_enroll' ? 'Nurture Drip' : (strategy === 'import_crm' ? 'CRM Sync' : 'Broadcast');
+        footerStatus.innerText = `Step ${step} of 3 • ${selectedCount} ${selectedCount === 1 ? 'recipient' : 'recipients'} ready • ${stratName}`;
+    }
+}
+
+function populateCampaignWizardReview() {
+    const selected = getSelectedWizardRecipients();
+    const strategy = window.currentEmailCsvStrategy || 'broadcast';
+
+    const countEl = document.getElementById('wiz-review-audience-count');
+    const srcEl = document.getElementById('wiz-review-audience-source');
+    const stratEl = document.getElementById('wiz-review-strategy');
+    const stratDetailEl = document.getElementById('wiz-review-strategy-detail');
+    const senderEl = document.getElementById('wiz-review-sender');
+    const subjEl = document.getElementById('wiz-review-subject');
+    const ctaEl = document.getElementById('wiz-review-cta');
+
+    if (countEl) countEl.innerText = `${selected.length} ${selected.length === 1 ? 'Contact' : 'Contacts'} Selected`;
+    if (srcEl) srcEl.innerText = `Source: ${window.wizardAudienceLabel || 'Uploaded Contacts'}`;
+
+    const senderSelectId = strategy === 'drip_enroll' ? 'csv-drip-sender-select' : 'csv-broadcast-sender-select';
+    const senderSel = document.getElementById(senderSelectId);
+    const selectedSenderText = senderSel && senderSel.selectedOptions && senderSel.selectedOptions[0]
+        ? senderSel.selectedOptions[0].textContent
+        : 'Default Verified TekTutors Sender';
+    if (senderEl) senderEl.innerText = selectedSenderText;
+
+    if (strategy === 'broadcast') {
+        if (stratEl) stratEl.innerText = '🚀 Instant Broadcast Blast';
+        if (stratDetailEl) stratDetailEl.innerText = 'Sends personalized branded emails immediately with safe Resend pacing.';
+        if (subjEl) subjEl.innerText = document.getElementById('csv-email-subject')?.value?.trim() || '(No subject)';
+        if (ctaEl) ctaEl.innerText = `CTA: ${document.getElementById('csv-email-cta-text')?.value || 'Enroll Now'}`;
+    } else if (strategy === 'drip_enroll') {
+        const dur = window.selectedDripDuration === 'custom'
+            ? parseInt(document.getElementById('csv-drip-custom-days-input')?.value || 21, 10)
+            : (window.selectedDripDuration || 30);
+        const cadence = document.getElementById('csv-drip-cadence-select')?.selectedOptions?.[0]?.textContent || 'Conversion Spaced';
+        const startText = document.getElementById('csv-drip-start-schedule-select')?.selectedOptions?.[0]?.textContent || 'Tomorrow Morning';
+        if (stratEl) stratEl.innerText = `🗓️ ${dur}-Day Automated Nurture Drip`;
+        if (stratDetailEl) stratDetailEl.innerText = `${cadence} • Starts: ${startText}`;
+        if (subjEl) subjEl.innerText = document.getElementById('drip-steps-counter-text')?.innerText || `${dur}-day sequence`;
+        if (ctaEl) ctaEl.innerText = `Course Track: ${document.getElementById('csv-drip-course-fallback')?.value || 'Data Analytics & BI Accelerator'}`;
+    } else {
+        if (stratEl) stratEl.innerText = '📥 Sync Contacts to Leads CRM';
+        if (stratDetailEl) stratDetailEl.innerText = 'Deduplicates and stores contacts in CRM without dispatching emails.';
+        if (subjEl) subjEl.innerText = 'No email will be sent';
+        if (ctaEl) ctaEl.innerText = 'CRM Pipeline Import';
+    }
+}
+
+function insertCsvToken(token) {
+    const textarea = document.getElementById('csv-email-body');
+    if (!textarea) return;
+    const start = textarea.selectionStart ?? textarea.value.length;
+    const end = textarea.selectionEnd ?? textarea.value.length;
+    textarea.value = textarea.value.slice(0, start) + token + textarea.value.slice(end);
+    textarea.focus();
+    textarea.selectionStart = textarea.selectionEnd = start + token.length;
+    updateCsvBroadcastPreviewDebounced();
+}
+
+function updateCsvBroadcastPreviewDebounced() {
+    clearTimeout(window.csvBroadcastPreviewTimer);
+    window.csvBroadcastPreviewTimer = setTimeout(updateCsvBroadcastPreview, 250);
+}
+
+async function updateCsvBroadcastPreview() {
+    const iframe = document.getElementById('csv-broadcast-preview-iframe');
+    if (!iframe) return;
+
+    const firstSelected = getSelectedWizardRecipients()[0] || { name: 'Tunde', course: '' };
+    const sampleName = firstSelected.name || 'Tunde';
+    const courseName = firstSelected.course || document.getElementById('csv-email-course-fallback')?.value || 'Data Analytics & BI Accelerator';
+    const subject = (document.getElementById('csv-email-subject')?.value || 'TekTutors Academy')
+        .replace(/\{\{name\}\}/g, sampleName)
+        .replace(/\{\{course\}\}/g, courseName);
+    const ctaText = document.getElementById('csv-email-cta-text')?.value || 'Enroll Now';
+    const ctaUrl = document.getElementById('csv-email-cta-url')?.value || 'https://tektutors.com.ng/registration';
+    const taraChatUrl = `https://wa.me/2349112120531?text=${encodeURIComponent(`Hi Tara, I have questions about learning ${courseName} with TekTutors.`)}`;
+    const body = (document.getElementById('csv-email-body')?.value || '')
+        .replace(/\{\{name\}\}/g, sampleName)
+        .replace(/\{\{course\}\}/g, courseName)
+        .replace(/\{\{registration_url\}\}/g, ctaUrl)
+        .replace(/\{\{tara_chat_url\}\}/g, taraChatUrl);
+
+    try {
+        const res = await fetch('/api/emails/preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                subject,
+                body,
+                cta_text: ctaText,
+                cta_url: ctaUrl,
+                recipient_name: sampleName,
+                course_name: courseName,
+                tara_chat_url: taraChatUrl
+            })
+        });
+        if (res.ok) {
+            const data = await res.json();
+            const doc = iframe.contentWindow.document;
+            doc.open();
+            doc.write(data.html);
+            doc.close();
+        }
+    } catch (err) {
+        console.error('Error rendering campaign wizard live preview:', err);
+    }
+}
+
+async function sendTestEmailFromCsvWizard() {
+    const emailInput = document.getElementById('csv-wizard-test-email');
+    const toEmail = emailInput?.value?.trim();
+    if (!toEmail || !toEmail.includes('@')) {
+        showToast('Enter a valid email address to send a test preview.', 'warning');
+        return;
+    }
+
+    const subject = document.getElementById('csv-email-subject')?.value?.trim() || 'TekTutors Campaign Test';
+    const body = document.getElementById('csv-email-body')?.value?.trim() || 'Test preview message.';
+    const ctaText = document.getElementById('csv-email-cta-text')?.value?.trim() || 'Enroll Now';
+    const ctaUrl = document.getElementById('csv-email-cta-url')?.value?.trim() || 'https://tektutors.com.ng/registration';
+    const courseName = document.getElementById('csv-email-course-fallback')?.value || 'Data Analytics & BI Accelerator';
+    const senderId = document.getElementById('csv-broadcast-sender-select')?.value || null;
+
+    showToast(`Sending test email to ${toEmail}...`, 'info');
+    try {
+        const res = await fetch('/api/emails/send-test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                recipient_email: toEmail,
+                recipient_name: 'Campaign Tester',
+                subject,
+                body,
+                cta_text: ctaText,
+                cta_url: ctaUrl,
+                course_name: courseName,
+                campaign_type: 'test',
+                sender_id: senderId
+            })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            showToast(`✅ Test email sent to ${toEmail}!`, 'success');
+        } else {
+            showToast(data.detail || 'Test email failed', 'error');
+        }
+    } catch (err) {
+        showToast('Network error sending test email', 'error');
+    }
 }
 
 function setEmailCsvStrategy(strategy) {
@@ -4861,10 +5579,11 @@ function setEmailCsvStrategy(strategy) {
     const submitBtnIcon = document.getElementById('csv-submit-btn-icon');
 
     if (strategy === 'broadcast') {
-        if (broadcastPanel) broadcastPanel.style.display = 'flex';
+        if (broadcastPanel) broadcastPanel.style.display = 'grid';
         if (dripPanel) dripPanel.style.display = 'none';
         if (submitBtnLabel) submitBtnLabel.innerText = 'Launch Broadcast Blast';
         if (submitBtnIcon) submitBtnIcon.className = 'fa-solid fa-rocket';
+        updateCsvBroadcastPreview();
     } else if (strategy === 'drip_enroll') {
         if (broadcastPanel) broadcastPanel.style.display = 'none';
         if (dripPanel) dripPanel.style.display = 'flex';
@@ -4876,9 +5595,10 @@ function setEmailCsvStrategy(strategy) {
     } else if (strategy === 'import_crm') {
         if (broadcastPanel) broadcastPanel.style.display = 'none';
         if (dripPanel) dripPanel.style.display = 'none';
-        if (submitBtnLabel) submitBtnLabel.innerText = 'Import Contacts to CRM';
+        if (submitBtnLabel) submitBtnLabel.innerText = 'Sync Contacts to CRM';
         if (submitBtnIcon) submitBtnIcon.className = 'fa-solid fa-cloud-arrow-up';
     }
+    updateWizardFooterAndStepper();
 }
 
 function setDripDuration(duration) {
@@ -5062,6 +5782,7 @@ function onCsvTemplateSelect(templateId) {
     if (ctaTextEl) ctaTextEl.value = t.cta_text || 'Claim Tuition Rebate & Enroll';
     if (ctaUrlEl) ctaUrlEl.value = t.cta_url || 'https://tektutors.com.ng/registration';
     if (typeEl && t.category) typeEl.value = t.category;
+    updateCsvBroadcastPreview();
 }
 
 function downloadSampleCsv() {
@@ -5142,14 +5863,16 @@ async function handleEmailCsvFile(file) {
     const previewContainer = document.getElementById('email-csv-preview-container');
     const tableBody = document.getElementById('csv-preview-table-body');
     const fileNameBadge = document.getElementById('csv-preview-file-badge');
+    const customListName = document.getElementById('csv-upload-list-name')?.value?.trim() || '';
 
     if (fileNameBadge) fileNameBadge.innerText = file.name || 'Uploaded File';
-    if (tableBody) tableBody.innerHTML = '<tr><td colspan="6" class="text-center text-muted"><i class="fa-solid fa-spinner fa-spin"></i> Parsing file and validating email telemetry...</td></tr>';
+    if (tableBody) tableBody.innerHTML = '<tr><td colspan="6" class="text-center text-muted"><i class="fa-solid fa-spinner fa-spin"></i> Parsing file and saving to your CSV Lists...</td></tr>';
     if (previewContainer) previewContainer.style.display = 'block';
 
     try {
         const formData = new FormData();
         formData.append('file', file);
+        if (customListName) formData.append('list_name', customListName);
 
         const res = await fetch('/api/emails/csv-preview', {
             method: 'POST',
@@ -5162,10 +5885,18 @@ async function handleEmailCsvFile(file) {
         }
 
         const data = await res.json();
-        window.parsedEmailCsvData = data;
-        renderCsvPreviewTelemetry(data);
+        window.selectedSavedListIds = data.saved_list?.id ? [data.saved_list.id] : [];
+        window.selectedWizardCrmSegment = null;
+        setWizardLoadedRecipients(data.valid_recipients || [], {
+            label: data.saved_list?.name || file.name || 'Uploaded CSV',
+            totalRows: data.total_rows || 0,
+            invalidCount: data.invalid_count || 0,
+            columnsDetected: data.columns_detected || {}
+        });
 
-        showToast(`Parsed ${data.valid_count} valid contacts from ${escapeHtml(file.name)}!`, 'success');
+        await loadSavedEmailContactLists();
+        const savedNote = data.saved_list ? ` & saved as "${data.saved_list.name}" for future reuse` : '';
+        showToast(`Parsed ${data.valid_count} valid contacts from ${escapeHtml(file.name)}${savedNote}!`, 'success');
 
     } catch (err) {
         console.error('Error handling uploaded file:', err);
@@ -5178,8 +5909,9 @@ async function parseAndPreviewCsv({ csvText, fileName }) {
     const previewContainer = document.getElementById('email-csv-preview-container');
     const tableBody = document.getElementById('csv-preview-table-body');
     const fileNameBadge = document.getElementById('csv-preview-file-badge');
+    const customListName = document.getElementById('csv-upload-list-name')?.value?.trim() || '';
 
-    if (fileNameBadge) fileNameBadge.innerText = fileName || 'Uploaded File';
+    if (fileNameBadge) fileNameBadge.innerText = fileName || 'Pasted Contact List';
     if (tableBody) tableBody.innerHTML = '<tr><td colspan="6" class="text-center text-muted"><i class="fa-solid fa-spinner fa-spin"></i> Parsing contact telemetry...</td></tr>';
     if (previewContainer) previewContainer.style.display = 'block';
 
@@ -5187,15 +5919,26 @@ async function parseAndPreviewCsv({ csvText, fileName }) {
         const res = await fetch('/api/emails/csv-preview', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ csv_text: csvText })
+            body: JSON.stringify({
+                csv_text: csvText,
+                list_name: customListName || null,
+                save_list: true
+            })
         });
 
         if (!res.ok) throw new Error('Failed to parse contacts');
         const data = await res.json();
-        window.parsedEmailCsvData = data;
-        renderCsvPreviewTelemetry(data);
+        window.selectedSavedListIds = data.saved_list?.id ? [data.saved_list.id] : [];
+        window.selectedWizardCrmSegment = null;
+        setWizardLoadedRecipients(data.valid_recipients || [], {
+            label: data.saved_list?.name || fileName || 'Pasted Contacts',
+            totalRows: data.total_rows || 0,
+            invalidCount: data.invalid_count || 0,
+            columnsDetected: data.columns_detected || {}
+        });
 
-        showToast(`Parsed ${data.valid_count} valid email contacts ready for campaign!`, 'success');
+        await loadSavedEmailContactLists();
+        showToast(`Parsed ${data.valid_count} valid contacts ready for campaign!`, 'success');
 
     } catch (err) {
         console.error('Error in parseAndPreviewCsv:', err);
@@ -5205,70 +5948,53 @@ async function parseAndPreviewCsv({ csvText, fileName }) {
 }
 
 function renderCsvPreviewTelemetry(data) {
-    const totalBadge = document.getElementById('csv-preview-total-badge');
-    const validBadge = document.getElementById('csv-preview-valid-badge');
-    const invalidBadge = document.getElementById('csv-preview-invalid-badge');
-    const colBar = document.getElementById('csv-detected-columns-bar');
-    const tableBody = document.getElementById('csv-preview-table-body');
-
-    if (totalBadge) totalBadge.innerText = `${data.total_rows || 0} Total Rows`;
-    if (validBadge) validBadge.innerText = `✅ ${data.valid_count || 0} Valid Emails`;
-    if (invalidBadge) invalidBadge.innerText = `⚠️ ${data.invalid_count || 0} Invalid`;
-
-    // Render detected columns
-    if (colBar) {
-        const detected = Object.entries(data.columns_detected || {})
-            .map(([col, label]) => `<span class="badge" style="background: rgba(16,185,129,0.15); color: #10b981; font-size: 0.68rem;"><i class="fa-solid fa-check"></i> ${escapeHtml(col)} (${escapeHtml(label)})</span>`)
-            .join(' ');
-        colBar.innerHTML = `<span>Detected Fields:</span> ${detected || '<span class="text-muted">Auto-detected columns</span>'}`;
-    }
-
-    // Render preview rows
-    const validRecipients = data.valid_recipients || [];
-    if (!tableBody) return;
-
-    if (!validRecipients.length) {
-        tableBody.innerHTML = '<tr><td colspan="6" class="text-center text-danger">No valid email records found. Please check column format.</td></tr>';
-        return;
-    }
-
-    const previewSlice = validRecipients.slice(0, 8);
-    tableBody.innerHTML = previewSlice.map((r, i) => `
-        <tr>
-            <td style="color: var(--text-muted); font-size: 0.72rem;">#${i + 1}</td>
-            <td style="font-family: monospace; font-weight: 600; color: #38bdf8;">${escapeHtml(r.email)}</td>
-            <td style="color: #fff; font-weight: 500;">${escapeHtml(r.name || 'Student')}</td>
-            <td><span class="badge" style="background: rgba(245,158,11,0.15); color: #fbbf24; font-size: 0.7rem;">${escapeHtml(r.course || 'General Track')}</span></td>
-            <td style="font-family: monospace; font-size: 0.72rem; color: #94a3b8;">${escapeHtml(r.phone || 'N/A')}</td>
-            <td><span class="badge" style="background: rgba(34,197,94,0.18); color: #4ade80; font-size: 0.68rem;"><i class="fa-solid fa-circle-check"></i> Ready</span></td>
-        </tr>
-    `).join('') + (validRecipients.length > 8 ? `<tr><td colspan="6" class="text-center text-muted" style="font-size: 0.72rem;">... and ${validRecipients.length - 8} more valid contacts queued for campaign</td></tr>` : '');
+    setWizardLoadedRecipients(data.valid_recipients || [], {
+        label: data.saved_list?.name || document.getElementById('csv-preview-file-badge')?.innerText || 'Uploaded CSV',
+        totalRows: data.total_rows || 0,
+        invalidCount: data.invalid_count || 0,
+        columnsDetected: data.columns_detected || {}
+    });
 }
 
-function resetEmailCsvModal() {
+function resetEmailCsvModal(stayOnStepOne = true) {
     window.parsedEmailCsvData = null;
+    window.selectedSavedListIds = [];
+    window.wizardLoadedRecipients = [];
+    window.wizardSelectedEmails = new Set();
+    window.wizardAudienceLabel = '';
+    window.selectedWizardCrmSegment = null;
+
     const fileInput = document.getElementById('email-csv-file-input');
     const pasteInput = document.getElementById('email-csv-paste-input');
+    const listNameInput = document.getElementById('csv-upload-list-name');
+    const searchInput = document.getElementById('csv-recipient-search');
     const previewContainer = document.getElementById('email-csv-preview-container');
     const resultBox = document.getElementById('csv-campaign-result-box');
 
     if (fileInput) fileInput.value = '';
     if (pasteInput) pasteInput.value = '';
+    if (listNameInput) listNameInput.value = '';
+    if (searchInput) searchInput.value = '';
     if (previewContainer) previewContainer.style.display = 'none';
     if (resultBox) {
         resultBox.style.display = 'none';
         resultBox.innerHTML = '';
     }
-
+    document.querySelectorAll('.crm-segment-card').forEach(el => el.classList.remove('active'));
+    renderWizardSavedLists();
     setEmailCsvStrategy('broadcast');
+    if (stayOnStepOne) {
+        goToCampaignWizardStep(1);
+    }
 }
 
 async function submitEmailCsvCampaign() {
-    const validRecipients = window.parsedEmailCsvData?.valid_recipients || [];
+    const validRecipients = getSelectedWizardRecipients();
     const pasteText = document.getElementById('email-csv-paste-input')?.value?.trim();
 
     if (!validRecipients.length && !pasteText) {
-        showToast('Please upload a CSV / Excel file or paste contacts first.', 'warning');
+        showToast('Please select at least one recipient from a saved CSV list, file upload, or CRM segment.', 'warning');
+        goToCampaignWizardStep(1);
         return;
     }
 
@@ -5281,7 +6007,8 @@ async function submitEmailCsvCampaign() {
         action: strategy,
         save_to_crm: saveToCrm,
         recipients: validRecipients.length > 0 ? validRecipients : null,
-        csv_text: validRecipients.length === 0 ? pasteText : null
+        csv_text: validRecipients.length === 0 ? pasteText : null,
+        contact_list_ids: (window.selectedSavedListIds && window.selectedSavedListIds.length) ? window.selectedSavedListIds : null
     };
 
     if (strategy === 'broadcast') {

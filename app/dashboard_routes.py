@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import os
 import sys
+import json
 import html as html_lib
 import asyncio
 import re
@@ -18,7 +19,8 @@ from app.database import get_db
 from app.models import (
     Conversation, Message, Lead, Course, FAQ, Appointment,
     SystemConfig, CostTelemetry, EmailLog, ScheduledEmail,
-    WhatsAppLog, ScheduledWhatsAppMessage, EmailSender, SmsLog, EmailSuppression
+    WhatsAppLog, ScheduledWhatsAppMessage, EmailSender, SmsLog,
+    EmailSuppression, EmailContactList
 )
 from pydantic import BaseModel
 class SupportChatRequest(BaseModel):
@@ -35,7 +37,7 @@ from app.schemas import (
     SingleEmailSendRequest, BroadcastEmailSendRequest,
     LeadBulkImportRequest, LeadBulkImportItem,
     EmailBrandingResponse, EmailBrandingUpdate, EmailBrandingPreviewRequest,
-    EmailCsvPreviewRequest, EmailCsvCampaignRequest,
+    EmailCsvPreviewRequest, EmailCsvCampaignRequest, EmailContactListCreate,
     EmailSenderCreate, EmailSenderUpdate, EmailSenderResponse,
     EmailDeliverabilityCheckRequest, EmailDeliverabilityCheckResponse,
     BulkSmsRequest, SingleSmsRequest, SmsPreviewRequest, SmsPreviewResponse
@@ -1987,6 +1989,34 @@ async def send_broadcast_email(payload: BroadcastEmailSendRequest, db: AsyncSess
                     "name": cr.get("name") or "Student",
                     "course_interest": cr.get("course") or cr.get("course_interest") or "Data Analytics & BI Accelerator"
                 })
+    elif payload.contact_list_id or (payload.target_audience and payload.target_audience.startswith("list:")):
+        resolved_list_id = payload.contact_list_id
+        if not resolved_list_id and payload.target_audience.startswith("list:"):
+            try:
+                resolved_list_id = int(payload.target_audience.split(":", 1)[1])
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid saved contact list ID.")
+        cl_res = await db.execute(select(EmailContactList).where(EmailContactList.id == resolved_list_id))
+        cl_rec = cl_res.scalar_one_or_none()
+        if not cl_rec:
+            raise HTTPException(status_code=404, detail="Saved CSV contact list not found.")
+        try:
+            saved_contacts = json.loads(cl_rec.contacts_json or "[]")
+        except Exception:
+            saved_contacts = []
+        seen_emails = set()
+        for cr in saved_contacts:
+            clean_e = (cr.get("email") or "").strip().lower()
+            if clean_e and "@" in clean_e and clean_e not in seen_emails:
+                seen_emails.add(clean_e)
+                leads_to_send.append({
+                    "id": cr.get("id"),
+                    "email": clean_e,
+                    "name": cr.get("name") or "Student",
+                    "course_interest": cr.get("course") or cr.get("course_interest") or "Data Analytics & BI Accelerator"
+                })
+        cl_rec.last_used_at = datetime.datetime.now()
+        await db.commit()
     else:
         # Query leads that have an email address
         stmt = select(Lead).where(Lead.email.isnot(None)).where(Lead.email != "")
@@ -2092,29 +2122,314 @@ async def send_broadcast_email(payload: BroadcastEmailSendRequest, db: AsyncSess
 # CSV Email Campaign & Intelligent File Upload Endpoints
 # =========================================================================
 
+async def _persist_uploaded_contact_list(
+    db: AsyncSession,
+    parsed: Dict[str, Any],
+    filename: Optional[str] = None,
+    list_name: Optional[str] = None,
+    source_type: str = "csv_upload"
+) -> Optional[Dict[str, Any]]:
+    """Save parsed CSV/pasted email contacts so users can reuse them in future campaigns."""
+    valid_recipients = parsed.get("valid_recipients") or []
+    if not valid_recipients:
+        return None
+
+    clean_filename = (filename or "").strip() or None
+    if list_name and list_name.strip():
+        resolved_name = list_name.strip()[:200]
+    elif clean_filename:
+        base = Path(clean_filename).stem.replace("_", " ").replace("-", " ").strip()
+        resolved_name = (base.title() if base else clean_filename)[:200]
+    else:
+        resolved_name = f"Pasted Contacts ({datetime.datetime.now().strftime('%b %d, %H:%M')})"
+
+    serialized = json.dumps(valid_recipients, ensure_ascii=False)
+
+    # Deduplicate if an identical list with the same filename/name already exists
+    existing = None
+    if clean_filename:
+        ex_res = await db.execute(
+            select(EmailContactList)
+            .where(EmailContactList.filename == clean_filename)
+            .order_by(desc(EmailContactList.created_at))
+            .limit(1)
+        )
+        candidate = ex_res.scalar_one_or_none()
+        if candidate and candidate.valid_count == len(valid_recipients) and candidate.contacts_json == serialized:
+            existing = candidate
+
+    if existing:
+        existing.name = resolved_name
+        existing.created_at = datetime.datetime.now()
+        await db.commit()
+        await db.refresh(existing)
+        rec = existing
+    else:
+        rec = EmailContactList(
+            name=resolved_name,
+            filename=clean_filename,
+            source_type=source_type,
+            total_rows=parsed.get("total_rows", len(valid_recipients)),
+            valid_count=parsed.get("valid_count", len(valid_recipients)),
+            invalid_count=parsed.get("invalid_count", 0),
+            contacts_json=serialized,
+            created_at=datetime.datetime.now()
+        )
+        db.add(rec)
+        await db.commit()
+        await db.refresh(rec)
+
+    return {
+        "id": rec.id,
+        "name": rec.name,
+        "filename": rec.filename,
+        "source_type": rec.source_type,
+        "total_rows": rec.total_rows,
+        "valid_count": rec.valid_count,
+        "invalid_count": rec.invalid_count,
+        "created_at": rec.created_at.strftime("%Y-%m-%d %H:%M") if rec.created_at else "",
+        "last_used_at": rec.last_used_at.strftime("%Y-%m-%d %H:%M") if rec.last_used_at else None
+    }
+
+
 @router.post("/api/emails/csv-preview")
 async def preview_csv_campaign_file(
     file: Optional[UploadFile] = File(None),
     csv_text: Optional[str] = Form(None),
-    request: Request = None
+    list_name: Optional[str] = Form(None),
+    save_list: Optional[bool] = Form(True),
+    request: Request = None,
+    db: AsyncSession = Depends(get_db)
 ):
     """
     Parse and validate uploaded CSV/Excel (.xlsx)/TSV/text file or pasted text for email campaigns.
-    Returns preview rows, total rows, valid emails, invalid records, and detected column mappings.
+    Automatically saves valid uploaded lists so they can be reused in future email campaigns.
     """
+    parsed = None
+    filename = None
+    source_type = "csv_upload"
+    resolved_list_name = list_name
+    should_save = True if save_list is None else bool(save_list)
+
     if file:
         content_bytes = await file.read()
-        return parse_campaign_csv_data(content_bytes, filename=file.filename)
+        filename = file.filename
+        parsed = parse_campaign_csv_data(content_bytes, filename=filename)
     elif csv_text:
-        return parse_campaign_csv_data(csv_text)
+        source_type = "pasted"
+        parsed = parse_campaign_csv_data(csv_text)
     elif request:
         try:
             body = await request.json()
             if isinstance(body, dict) and body.get("csv_text"):
-                return parse_campaign_csv_data(body["csv_text"])
+                source_type = "pasted"
+                resolved_list_name = body.get("list_name") or resolved_list_name
+                should_save = bool(body.get("save_list", True))
+                parsed = parse_campaign_csv_data(body["csv_text"])
         except Exception:
             pass
-    raise HTTPException(status_code=400, detail="No CSV/Excel file or contact text provided.")
+
+    if parsed is None:
+        raise HTTPException(status_code=400, detail="No CSV/Excel file or contact text provided.")
+
+    if should_save and parsed.get("valid_count", 0) > 0:
+        try:
+            saved_meta = await _persist_uploaded_contact_list(
+                db=db,
+                parsed=parsed,
+                filename=filename,
+                list_name=resolved_list_name,
+                source_type=source_type
+            )
+            if saved_meta:
+                parsed["saved_list"] = saved_meta
+        except Exception as save_err:
+            logger.warning(f"Could not persist uploaded CSV contact list: {save_err}")
+
+    return parsed
+
+
+@router.get("/api/emails/contact-lists")
+async def list_saved_email_contact_lists(limit: int = 50, db: AsyncSession = Depends(get_db)):
+    """Return previously uploaded/saved CSV email contact lists for reuse in new campaigns."""
+    stmt = select(EmailContactList).order_by(desc(EmailContactList.created_at)).limit(min(limit, 200))
+    res = await db.execute(stmt)
+    rows = res.scalars().all()
+
+    items = []
+    for r in rows:
+        try:
+            contacts = json.loads(r.contacts_json or "[]")
+        except Exception:
+            contacts = []
+        sample_emails = [c.get("email") for c in contacts[:3] if c.get("email")]
+        items.append({
+            "id": r.id,
+            "name": r.name,
+            "filename": r.filename,
+            "source_type": r.source_type,
+            "total_rows": r.total_rows,
+            "valid_count": r.valid_count,
+            "invalid_count": r.invalid_count,
+            "sample_emails": sample_emails,
+            "created_at": r.created_at.strftime("%Y-%m-%d %H:%M") if r.created_at else "",
+            "last_used_at": r.last_used_at.strftime("%Y-%m-%d %H:%M") if r.last_used_at else None
+        })
+
+    return {"total": len(items), "lists": items}
+
+
+@router.get("/api/emails/contact-lists/{list_id}")
+async def get_saved_email_contact_list_detail(list_id: int, db: AsyncSession = Depends(get_db)):
+    """Retrieve a saved CSV contact list along with all its valid contact records."""
+    res = await db.execute(select(EmailContactList).where(EmailContactList.id == list_id))
+    r = res.scalar_one_or_none()
+    if not r:
+        raise HTTPException(status_code=404, detail="Saved contact list not found.")
+
+    try:
+        contacts = json.loads(r.contacts_json or "[]")
+    except Exception:
+        contacts = []
+
+    return {
+        "id": r.id,
+        "name": r.name,
+        "filename": r.filename,
+        "source_type": r.source_type,
+        "total_rows": r.total_rows,
+        "valid_count": len(contacts),
+        "invalid_count": r.invalid_count,
+        "created_at": r.created_at.strftime("%Y-%m-%d %H:%M") if r.created_at else "",
+        "last_used_at": r.last_used_at.strftime("%Y-%m-%d %H:%M") if r.last_used_at else None,
+        "valid_recipients": contacts
+    }
+
+
+@router.post("/api/emails/contact-lists")
+async def create_saved_email_contact_list(payload: EmailContactListCreate, db: AsyncSession = Depends(get_db)):
+    """Explicitly create a reusable saved email contact list."""
+    seen = set()
+    clean_contacts = []
+    for c in payload.contacts or []:
+        e = (c.get("email") or "").strip().lower()
+        if e and "@" in e and e not in seen:
+            seen.add(e)
+            clean_contacts.append({
+                "email": e,
+                "name": (c.get("name") or "Student").strip(),
+                "course": (c.get("course") or "Data Analytics & BI Accelerator").strip(),
+                "phone": (c.get("phone") or "").strip(),
+                "notes": (c.get("notes") or "").strip()
+            })
+
+    if not clean_contacts:
+        raise HTTPException(status_code=400, detail="At least one valid email contact is required.")
+
+    saved = await _persist_uploaded_contact_list(
+        db=db,
+        parsed={
+            "total_rows": len(payload.contacts),
+            "valid_count": len(clean_contacts),
+            "invalid_count": max(0, len(payload.contacts) - len(clean_contacts)),
+            "valid_recipients": clean_contacts
+        },
+        filename=payload.filename,
+        list_name=payload.name,
+        source_type=payload.source_type or "manual"
+    )
+    return {"success": True, "list": saved}
+
+
+@router.patch("/api/emails/contact-lists/{list_id}")
+async def rename_saved_email_contact_list(list_id: int, payload: dict = Body(...), db: AsyncSession = Depends(get_db)):
+    """Rename an existing saved CSV contact list."""
+    new_name = (payload.get("name") or "").strip()
+    if not new_name:
+        raise HTTPException(status_code=400, detail="List name cannot be empty.")
+
+    res = await db.execute(select(EmailContactList).where(EmailContactList.id == list_id))
+    rec = res.scalar_one_or_none()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Saved contact list not found.")
+
+    rec.name = new_name[:200]
+    await db.commit()
+    return {"success": True, "id": rec.id, "name": rec.name}
+
+
+@router.delete("/api/emails/contact-lists/{list_id}")
+async def delete_saved_email_contact_list(list_id: int, db: AsyncSession = Depends(get_db)):
+    """Delete a saved CSV contact list."""
+    res = await db.execute(select(EmailContactList).where(EmailContactList.id == list_id))
+    rec = res.scalar_one_or_none()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Saved contact list not found.")
+
+    await db.delete(rec)
+    await db.commit()
+    return {"success": True, "deleted_id": list_id}
+
+
+@router.get("/api/emails/audience-counts")
+async def get_email_audience_counts(db: AsyncSession = Depends(get_db)):
+    """Return live deduplicated email counts for CRM lead segments and saved CSV lists."""
+    stmt = select(Lead).where(Lead.email.isnot(None)).where(Lead.email != "")
+    leads = (await db.execute(stmt)).scalars().all()
+
+    all_set, hot_set, qual_set, new_set = set(), set(), set(), set()
+    for l in leads:
+        e = (l.email or "").strip().lower()
+        if not e or "@" not in e:
+            continue
+        all_set.add(e)
+        if (l.lead_score or 0) >= 80 or l.status in ("hot", "consultation_booked", "appointment_scheduled", "enrolled"):
+            hot_set.add(e)
+        if (l.lead_score or 0) >= 60 or l.status in ("qualified", "hot", "consultation_booked"):
+            qual_set.add(e)
+        if l.status == "new":
+            new_set.add(e)
+
+    saved_lists_count = (await db.execute(select(func.count(EmailContactList.id)))).scalar() or 0
+    return {
+        "crm": {
+            "all": len(all_set),
+            "hot": len(hot_set),
+            "qualified": len(qual_set),
+            "new": len(new_set)
+        },
+        "saved_lists_count": saved_lists_count
+    }
+
+
+@router.get("/api/emails/crm-recipients")
+async def get_crm_email_recipients(segment: str = "all", db: AsyncSession = Depends(get_db)):
+    """Return deduplicated CRM leads with valid emails for the requested audience segment."""
+    stmt = select(Lead).where(Lead.email.isnot(None)).where(Lead.email != "")
+    seg = (segment or "all").strip().lower()
+    if seg == "hot":
+        stmt = stmt.where((Lead.lead_score >= 80) | (Lead.status.in_(["hot", "consultation_booked", "appointment_scheduled", "enrolled"])))
+    elif seg == "qualified":
+        stmt = stmt.where((Lead.lead_score >= 60) | (Lead.status.in_(["qualified", "hot", "consultation_booked"])))
+    elif seg == "new":
+        stmt = stmt.where(Lead.status == "new")
+
+    rows = (await db.execute(stmt.order_by(desc(Lead.id)))).scalars().all()
+    seen = set()
+    recipients = []
+    for l in rows:
+        e = (l.email or "").strip().lower()
+        if e and "@" in e and e not in seen:
+            seen.add(e)
+            recipients.append({
+                "id": l.id,
+                "email": e,
+                "name": l.name or "Student",
+                "course": l.course_interest or "Data Analytics & BI Accelerator",
+                "phone": l.phone or "",
+                "status": l.status or "new"
+            })
+    return {"segment": seg, "valid_count": len(recipients), "valid_recipients": recipients}
 
 
 @router.get("/api/emails/drip-sequences")
@@ -2173,7 +2488,37 @@ async def execute_csv_campaign(
     2. 'drip_enroll': Enrolls contacts into intelligent multi-day nurture drip (Days 1–7).
     3. 'import_crm': Saves contacts directly to CRM Leads table.
     """
-    recipients = payload.recipients or []
+    recipients = list(payload.recipients or [])
+
+    # Support selecting one or multiple previously uploaded Saved CSV Contact Lists
+    target_list_ids = []
+    if payload.contact_list_id:
+        target_list_ids.append(payload.contact_list_id)
+    if payload.contact_list_ids:
+        for lid in payload.contact_list_ids:
+            if lid and lid not in target_list_ids:
+                target_list_ids.append(lid)
+
+    if target_list_ids:
+        list_rows = (await db.execute(
+            select(EmailContactList).where(EmailContactList.id.in_(target_list_ids))
+        )).scalars().all()
+        now_ts = datetime.datetime.now()
+        seen_e = {(r.get("email") or "").strip().lower() for r in recipients if r.get("email")}
+        for lr in list_rows:
+            lr.last_used_at = now_ts
+            if not payload.recipients:
+                try:
+                    contacts = json.loads(lr.contacts_json or "[]")
+                except Exception:
+                    contacts = []
+                for c in contacts:
+                    ce = (c.get("email") or "").strip().lower()
+                    if ce and "@" in ce and ce not in seen_e:
+                        seen_e.add(ce)
+                        recipients.append(c)
+        await db.commit()
+
     if not recipients and payload.csv_text:
         parsed = parse_campaign_csv_data(payload.csv_text)
         recipients = parsed.get("valid_recipients", [])
