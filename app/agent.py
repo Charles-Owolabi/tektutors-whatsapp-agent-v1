@@ -956,7 +956,13 @@ class TekTutorsAgentManager:
                 if conv_rec:
                     recent_msgs = (await db.execute(
                         select(Message)
-                        .where(Message.conversation_id == conv_rec.id)
+                        .where(
+                            Message.conversation_id == conv_rec.id,
+                            ~(
+                                (Message.sender == "assistant")
+                                & (Message.media_type.in_(("interactive", "failed", "simulated")))
+                            )
+                        )
                         .order_by(desc(Message.id))
                         .limit(6)
                     )).scalars().all()

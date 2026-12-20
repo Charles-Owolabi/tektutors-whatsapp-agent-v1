@@ -1,17 +1,19 @@
 import pytest
 import asyncio
+import uuid
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from app.main import app, init_db_and_seed
 from app.database import AsyncSessionLocal
 from app.models import Lead, EmailLog
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from app.tools import (
     qualify_and_capture_lead,
     schedule_advisor_call,
     generate_enrollment_checkout,
     trigger_conversion_email_campaign
 )
+from app.email_service import send_email_async
 
 @pytest.fixture(autouse=True)
 def mock_smtp_sender():
@@ -122,6 +124,59 @@ async def test_send_single_email_simulation_and_audit():
         matching = [l for l in logs if l["recipient_email"] == "oluwaseun.test@example.com"]
         assert len(matching) >= 1
         assert matching[0]["campaign_type"] == "follow_up"
+
+
+@pytest.mark.asyncio
+async def test_smtp_false_result_is_recorded_as_failed():
+    await init_db_and_seed()
+
+    with patch.dict("os.environ", {"APP_ENV": "production"}), \
+         patch("app.email_service.settings.SMTP_USER", "sender@example.org"), \
+         patch("app.email_service.settings.SMTP_PASSWORD", "configured-password"), \
+         patch("app.email_service._send_smtp_email_sync", return_value=False), \
+         patch("app.email_service._send_resend_email_async", new_callable=AsyncMock, return_value=False):
+        result = await send_email_async(
+            recipient_email="delivery-check@gmail.com",
+            subject="Delivery confirmation test",
+            body_markdown="Testing transport acceptance."
+        )
+
+    assert result["status"] == "failed"
+    assert "did not confirm email acceptance" in result["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_failed_email_broadcast_is_not_reported_as_success():
+    await init_db_and_seed()
+    test_email = f"failed.broadcast.{uuid.uuid4().hex[:8]}@example.org"
+
+    async with AsyncSessionLocal() as db:
+        db.add(Lead(
+            phone=f"23480{uuid.uuid4().hex[:8]}",
+            name="Failed Broadcast Recipient",
+            email=test_email,
+            status="hot"
+        ))
+        await db.commit()
+
+    with patch(
+        "app.dashboard_routes.send_email_async",
+        new_callable=AsyncMock,
+        return_value={"status": "failed", "error_message": "provider rejected message"}
+    ):
+        with TestClient(app) as client:
+            response = client.post("/api/emails/send-broadcast", json={
+                "target_audience": "hot",
+                "campaign_type": "promotional",
+                "subject": "Delivery test",
+                "body": "Hello {{name}}."
+            })
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is False
+    assert data["status"] == "failed"
+    assert data["failed_count"] >= 1
 
 
 @pytest.mark.asyncio

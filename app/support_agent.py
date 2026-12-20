@@ -53,7 +53,12 @@ def get_system_diagnostics() -> Dict[str, Any]:
     wa_phone_id = bool(settings.WHATSAPP_PHONE_NUMBER_ID)
     groq_key = bool(settings.GROQ_API_KEY)
     resend_key = bool(getattr(settings, "RESEND_API_KEY", None))
-    smtp_configured = bool(getattr(settings, "SMTP_HOST", None) and getattr(settings, "SMTP_USER", None))
+    smtp_configured = bool(
+        getattr(settings, "SMTP_HOST", None)
+        and getattr(settings, "SMTP_USER", None)
+        and getattr(settings, "SMTP_PASSWORD", None)
+    )
+    brevo_key = bool(getattr(settings, "BREVO_API_KEY", None))
 
     is_live_wa = whatsapp_client.is_configured()
     token_preview = settings.WHATSAPP_TOKEN[:10] + "..." if settings.WHATSAPP_TOKEN else "Not Set"
@@ -72,8 +77,14 @@ def get_system_diagnostics() -> Dict[str, Any]:
         },
         "email": {
             "resend_configured": resend_key,
+            "brevo_configured": brevo_key,
             "smtp_configured": smtp_configured,
-            "active_engine": "Resend API" if resend_key else ("SMTP" if smtp_configured else "Mock Mode"),
+            "active_engine": (
+                "Resend API" if resend_key else
+                "Brevo API" if brevo_key else
+                "SMTP" if smtp_configured else
+                "Not configured"
+            ),
         },
         "database": {
             "type": "PostgreSQL" if "postgresql" in settings.DATABASE_URL.lower() else "SQLite",
@@ -112,7 +123,18 @@ async def generate_support_reply(query: str, chat_history: Optional[List[Dict[st
     except Exception as e:
         logger.error(f"Error invoking Groq LLM for AI Support: {e}")
         lower_q = query.lower()
-        if any(term in lower_q for term in ["campaign", "recipien", "whatsapp", "not recieved", "not received", "only 1", "failed"]):
+        if any(term in lower_q for term in ["email", "smtp", "resend", "brevo", "inbox"]):
+            email_diag = diagnostics["email"]
+            reply_text = (
+                "### Email delivery diagnostics\n\n"
+                f"Configured transports: SMTP={email_diag['smtp_configured']}, "
+                f"Resend={email_diag['resend_configured']}, Brevo={email_diag['brevo_configured']}.\n\n"
+                "A configured transport only confirms that credentials are present; check the Email Logs for the "
+                "provider response and failure reason. For SMTP, verify the host, port/security mode, username, "
+                "password or app password, and that the sender address is authorized. For Resend or Brevo, verify "
+                "the API key and sender domain. A successful API/SMTP acceptance is not proof of inbox placement."
+            )
+        elif any(term in lower_q for term in ["campaign", "recipien", "whatsapp", "not recieved", "not received", "only 1", "failed"]):
             reply_text = (
                 "### 🩺 Diagnostics: Why Some Recipients Did Not Receive the WhatsApp Campaign\n\n"
                 "Even though the app recorded all recipients, WhatsApp only delivered to 1 due to **Meta WhatsApp Cloud API restrictions**:\n\n"

@@ -1485,6 +1485,11 @@ def analyze_email_deliverability(
     }
 
 
+def _require_transport_acceptance(accepted: bool, provider: str) -> None:
+    if not accepted:
+        raise RuntimeError(f"{provider} did not confirm email acceptance.")
+
+
 async def send_email_async(
     to_email: Optional[str] = None,
     to_name: Optional[str] = None,
@@ -1614,6 +1619,7 @@ async def send_email_async(
 
     status = "sent"
     error_message = None
+    simulated_dispatch = False
 
     # 4. Multi-tier Dispatch Engine:
     active_resend_key = (os.getenv("RESEND_API_KEY") or settings.RESEND_API_KEY or "").strip()
@@ -1632,9 +1638,38 @@ async def send_email_async(
     if is_test_recipient and not (active_resend_key and not clean_email.endswith("@example.com")):
         logger.info(f"Simulated email dispatch from '{s_name}' <{s_email}> to test recipient {clean_email} (Subject: {personalized_subject})")
         status = "delivered"
+        simulated_dispatch = True
+    elif s_provider == "resend":
+        if not active_resend_key:
+            status = "failed"
+            error_message = "RESEND_API_KEY is not configured for the selected sender."
+        else:
+            try:
+                accepted = await _send_resend_email_async(
+                    clean_email, personalized_subject, html_content, plain_text_content,
+                    is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply
+                )
+                _require_transport_acceptance(accepted, "Resend")
+            except Exception as resend_err:
+                status = "failed"
+                error_message = str(resend_err)
+    elif s_provider == "brevo":
+        if not active_brevo_key:
+            status = "failed"
+            error_message = "BREVO_API_KEY is not configured for the selected sender."
+        else:
+            try:
+                accepted = await _send_brevo_email_async(
+                    clean_email, personalized_subject, html_content, plain_text_content,
+                    sender_name=s_name, sender_email=s_email, reply_to_email=s_reply
+                )
+                _require_transport_acceptance(accepted, "Brevo")
+            except Exception as brevo_err:
+                status = "failed"
+                error_message = str(brevo_err)
     elif s_provider == "smtp" and smtp_configured:
         try:
-            await asyncio.to_thread(
+            accepted = await asyncio.to_thread(
                 _send_smtp_email_sync,
                 clean_email,
                 personalized_subject,
@@ -1651,13 +1686,14 @@ async def send_email_async(
                 smtp_password=effective_smtp_pass,
                 smtp_use_tls=s_smtp_tls
             )
+            _require_transport_acceptance(accepted, "SMTP")
             logger.info(f"Successfully sent custom SMTP email from '{s_name}' <{s_email}> to {clean_email}")
         except Exception as smtp_err:
             status = "failed"
             error_message = str(smtp_err)
     elif (force_smtp or is_gmail_recipient) and smtp_configured:
         try:
-            await asyncio.to_thread(
+            accepted = await asyncio.to_thread(
                 _send_smtp_email_sync,
                 clean_email,
                 personalized_subject,
@@ -1674,13 +1710,15 @@ async def send_email_async(
                 smtp_password=effective_smtp_pass,
                 smtp_use_tls=s_smtp_tls
             )
+            _require_transport_acceptance(accepted, "SMTP")
             logger.info(f"Successfully sent live Primary Inbox Gmail SMTP email from '{s_name}' <{s_email}> to {clean_email}")
         except Exception as smtp_err:
             err_str = str(smtp_err)
             logger.warning(f"Primary Gmail SMTP dispatch from '{s_name}' failed ({err_str}). Falling back to Resend HTTPS API...")
             if active_resend_key:
                 try:
-                    await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
+                    accepted = await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
+                    _require_transport_acceptance(accepted, "Resend")
                     logger.info(f"Successfully delivered via Resend fallback to {clean_email}")
                 except Exception as resend_err:
                     status = "failed"
@@ -1690,13 +1728,14 @@ async def send_email_async(
                 error_message = err_str
     elif is_custom_domain and active_resend_key:
         try:
-            await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
+            accepted = await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
+            _require_transport_acceptance(accepted, "Resend")
             logger.info(f"Successfully sent verified custom domain email via Resend HTTPS API from '{s_name}' to {clean_email}")
         except Exception as resend_err:
             logger.warning(f"Resend dispatch failed ({resend_err}). Attempting fallback to SMTP...")
             if smtp_configured:
                 try:
-                    await asyncio.to_thread(
+                    accepted = await asyncio.to_thread(
                         _send_smtp_email_sync,
                         clean_email,
                         personalized_subject,
@@ -1713,6 +1752,7 @@ async def send_email_async(
                         smtp_password=effective_smtp_pass,
                         smtp_use_tls=s_smtp_tls
                     )
+                    _require_transport_acceptance(accepted, "SMTP")
                     logger.info(f"Successfully delivered via fallback SMTP to {clean_email}")
                 except Exception as smtp_err:
                     status = "failed"
@@ -1722,7 +1762,7 @@ async def send_email_async(
                 error_message = str(resend_err)
     elif smtp_configured:
         try:
-            await asyncio.to_thread(
+            accepted = await asyncio.to_thread(
                 _send_smtp_email_sync,
                 clean_email,
                 personalized_subject,
@@ -1739,13 +1779,15 @@ async def send_email_async(
                 smtp_password=effective_smtp_pass,
                 smtp_use_tls=s_smtp_tls
             )
+            _require_transport_acceptance(accepted, "SMTP")
             logger.info(f"Successfully sent live Primary Inbox SMTP email from '{s_name}' to {clean_email}")
         except Exception as smtp_err:
             err_str = str(smtp_err)
             logger.warning(f"SMTP dispatch failed ({err_str}). Attempting Resend HTTPS fallback...")
             if active_resend_key:
                 try:
-                    await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
+                    accepted = await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
+                    _require_transport_acceptance(accepted, "Resend")
                     logger.info(f"Successfully delivered via Resend fallback to {clean_email}")
                 except Exception as resend_err:
                     status = "failed"
@@ -1755,7 +1797,8 @@ async def send_email_async(
                 error_message = err_str
     elif active_resend_key:
         try:
-            await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
+            accepted = await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
+            _require_transport_acceptance(accepted, "Resend")
             logger.info(f"Successfully sent live email via Resend HTTPS API to {clean_email}")
         except Exception as e:
             logger.error(f"Resend API error delivering to {clean_email}: {e}")
@@ -1763,7 +1806,8 @@ async def send_email_async(
             error_message = str(e)
     elif active_brevo_key:
         try:
-            await _send_brevo_email_async(clean_email, personalized_subject, html_content, plain_text_content, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
+            accepted = await _send_brevo_email_async(clean_email, personalized_subject, html_content, plain_text_content, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
+            _require_transport_acceptance(accepted, "Brevo")
             logger.info(f"Successfully sent live email via Brevo HTTPS API to {clean_email}")
         except Exception as e:
             logger.error(f"Brevo API error delivering to {clean_email}: {e}")
@@ -1777,6 +1821,7 @@ async def send_email_async(
     else:
         logger.info(f"[Email Simulation] Dispatched '{campaign_type}' email from '{s_name}' to {clean_email} ({personalized_subject})")
         status = "delivered"
+        simulated_dispatch = True
 
     # 5. Save audit trail in database & update sender telemetry
     log_id = None
@@ -1821,7 +1866,7 @@ async def send_email_async(
         "recipient_name": clean_name,
         "subject": personalized_subject,
         "campaign_type": campaign_type,
-        "is_simulated": not bool(settings.SMTP_HOST),
+        "is_simulated": simulated_dispatch,
         "deliverability": deliverability_telemetry,
         "error_message": error_message
     }

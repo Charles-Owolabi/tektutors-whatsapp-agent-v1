@@ -5,20 +5,18 @@ import asyncio
 from typing import Dict, Any
 from fastapi import APIRouter, Request, Response, HTTPException, Depends, Query, BackgroundTasks
 from sqlalchemy import select, desc
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db, AsyncSessionLocal
-from app.models import Conversation, Message, Lead
+from app.models import Conversation, Message, Lead, WhatsAppLog
 from app.whatsapp import whatsapp_client
 from app.agent import agent_manager, sanitize_whatsapp_message
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["WhatsApp Webhook"])
-
-# In-memory deduplication set for message IDs
-processed_message_ids = set()
 
 # In-memory concurrency locks per phone number to serialize processing
 user_locks: Dict[str, asyncio.Lock] = {}
@@ -97,7 +95,15 @@ async def process_webhook_message_in_background(conversation_id: int, phone: str
                 ai_is_active = conv.ai_active
 
                 # Fetch recent messages (excluding the last user message to avoid duplication in LLM prompt context)
-                history_stmt = select(Message).where(Message.conversation_id == conv.id).order_by(Message.id.desc()).limit(10)
+                history_stmt = (
+                    select(Message)
+                    .where(
+                        Message.conversation_id == conv.id,
+                        ~((Message.sender == "assistant") & (Message.media_type == "interactive"))
+                    )
+                    .order_by(Message.id.desc())
+                    .limit(10)
+                )
                 hist_res = await db.execute(history_stmt)
                 history_msgs = list(reversed(hist_res.scalars().all()))
 
@@ -144,12 +150,41 @@ async def process_webhook_message_in_background(conversation_id: int, phone: str
 
                         # Send reply back to user on WhatsApp
                         send_res = await whatsapp_client.send_text_message(phone, ai_reply)
+                        send_error = send_res.get("error") if isinstance(send_res, dict) else "Invalid WhatsApp API response"
+                        if send_error:
+                            delivery_status = "failed"
+                            delivery_error = str(send_error)
+                        elif isinstance(send_res, dict) and send_res.get("status") == "mocked":
+                            delivery_status = "simulated"
+                            delivery_error = "WhatsApp credentials are not configured; no live message was sent."
+                        elif isinstance(send_res, dict) and send_res.get("messages"):
+                            delivery_status = "sent"
+                            delivery_error = None
+                        else:
+                            delivery_status = "failed"
+                            delivery_error = "WhatsApp API did not confirm message acceptance."
+                        if delivery_status in ("failed", "simulated"):
+                            assistant_msg.media_type = delivery_status
+                        db.add(WhatsAppLog(
+                            recipient_phone=phone,
+                            recipient_name=conv.customer_name or "Student",
+                            message_type="assistant",
+                            campaign_name="AI WhatsApp Reply",
+                            body=ai_reply,
+                            status=delivery_status,
+                            error_message=delivery_error
+                        ))
+                        await db.commit()
                         webhook_diagnostics["last_meta_dispatch"] = {
                             "phone": phone,
-                            "result": send_res,
+                            "status": delivery_status,
+                            "error": delivery_error,
                             "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                         }
-                        logger.info(f"WhatsApp reply sent to {phone}. Result: {send_res}")
+                        if delivery_status == "failed":
+                            logger.error("WhatsApp reply to %s was not accepted: %s", phone, delivery_error)
+                        else:
+                            logger.info("WhatsApp reply to %s status: %s", phone, delivery_status)
 
                         # Automatically schedule personalized 3-step WhatsApp sequence for chat prospect (strictly delayed, never immediate)
                         try:
@@ -225,13 +260,14 @@ async def receive_webhook(
 
             for msg in messages:
                 msg_id = msg.get("id")
-                if not msg_id or msg_id in processed_message_ids:
+                if not msg_id:
                     continue
-                processed_message_ids.add(msg_id)
 
-                # Keep deduplication set reasonable size
-                if len(processed_message_ids) > 2000:
-                    processed_message_ids.clear()
+                existing_message = await db.execute(
+                    select(Message.id).where(Message.external_id == msg_id).limit(1)
+                )
+                if existing_message.scalar_one_or_none() is not None:
+                    continue
 
                 from_number = msg.get("from", "")
                 msg_type = msg.get("type", "text")
@@ -294,13 +330,19 @@ async def receive_webhook(
 
                 # 2. Save incoming user message
                 user_msg = Message(
+                    external_id=msg_id,
                     conversation_id=conv.id,
                     sender="user",
                     body=user_text,
                     media_type=msg_type
                 )
                 db.add(user_msg)
-                await db.commit()
+                try:
+                    await db.commit()
+                except IntegrityError:
+                    await db.rollback()
+                    logger.info("Duplicate WhatsApp webhook message %s ignored after concurrent insert", msg_id)
+                    continue
 
                 # 3. Create or update Lead record automatically
                 lead_stmt = select(Lead).where(Lead.phone == from_number).order_by(desc(Lead.id)).limit(1)

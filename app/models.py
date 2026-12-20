@@ -38,6 +38,7 @@ class Message(Base):
     __tablename__ = "messages"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True, autoincrement=True)
+    external_id: Mapped[Optional[str]] = mapped_column(String(255), unique=True, index=True, nullable=True)
     conversation_id: Mapped[int] = mapped_column(Integer, ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
     sender: Mapped[str] = mapped_column(String(20), nullable=False)  # user, assistant, system, human
     body: Mapped[str] = mapped_column(Text, nullable=False)

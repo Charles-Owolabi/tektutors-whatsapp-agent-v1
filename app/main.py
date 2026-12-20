@@ -92,6 +92,14 @@ async def init_db_and_seed():
                     if col not in existing_sched_cols:
                         await conn.execute(text(f"ALTER TABLE scheduled_emails ADD COLUMN {col} {col_type}"))
 
+                message_cols_res = await conn.execute(text("PRAGMA table_info(messages)"))
+                existing_message_cols = {row[1] for row in message_cols_res.fetchall()}
+                if "external_id" not in existing_message_cols:
+                    await conn.execute(text("ALTER TABLE messages ADD COLUMN external_id VARCHAR(255)"))
+                await conn.execute(text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_messages_external_id ON messages (external_id)"
+                ))
+
             elif dialect_name == "postgresql":
                 # PostgreSQL natively supports ADD COLUMN IF NOT EXISTS without aborting transactions
                 for col, col_type in [
@@ -121,6 +129,10 @@ async def init_db_and_seed():
                 await conn.execute(text("ALTER TABLE scheduled_emails ADD COLUMN IF NOT EXISTS sender_id INTEGER"))
                 await conn.execute(text("ALTER TABLE scheduled_emails ADD COLUMN IF NOT EXISTS sender_name VARCHAR(100)"))
                 await conn.execute(text("ALTER TABLE scheduled_emails ADD COLUMN IF NOT EXISTS sender_email VARCHAR(120)"))
+                await conn.execute(text("ALTER TABLE messages ADD COLUMN IF NOT EXISTS external_id VARCHAR(255)"))
+                await conn.execute(text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_messages_external_id ON messages (external_id)"
+                ))
 
     except Exception as e:
         logger.error(f"Error creating or updating database schema: {e}", exc_info=True)

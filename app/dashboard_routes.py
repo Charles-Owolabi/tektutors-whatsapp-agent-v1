@@ -268,7 +268,18 @@ async def simulator_chat(req: SimulatorChatRequest, db: AsyncSession = Depends(g
         }
 
     elif conv.ai_active:
-        history_stmt = select(Message).where(Message.conversation_id == conv.id).order_by(Message.id.desc()).limit(10)
+        history_stmt = (
+            select(Message)
+            .where(
+                Message.conversation_id == conv.id,
+                ~(
+                    (Message.sender == "assistant")
+                    & (Message.media_type.in_(("interactive", "failed", "simulated")))
+                )
+            )
+            .order_by(Message.id.desc())
+            .limit(10)
+        )
         hist_res = await db.execute(history_stmt)
         history_msgs = list(reversed(hist_res.scalars().all()))
         formatted_hist = [{"sender": m.sender, "body": m.body} for m in history_msgs]
@@ -302,7 +313,18 @@ async def simulator_chat(req: SimulatorChatRequest, db: AsyncSession = Depends(g
         }
     else:
         # Generate co-pilot background draft
-        history_stmt = select(Message).where(Message.conversation_id == conv.id).order_by(Message.id.desc()).limit(10)
+        history_stmt = (
+            select(Message)
+            .where(
+                Message.conversation_id == conv.id,
+                ~(
+                    (Message.sender == "assistant")
+                    & (Message.media_type.in_(("interactive", "failed", "simulated")))
+                )
+            )
+            .order_by(Message.id.desc())
+            .limit(10)
+        )
         hist_res = await db.execute(history_stmt)
         history_msgs = list(reversed(hist_res.scalars().all()))
         formatted_hist = [{"sender": m.sender, "body": m.body} for m in history_msgs]
@@ -2032,7 +2054,8 @@ async def send_broadcast_email(payload: BroadcastEmailSendRequest, db: AsyncSess
         })
 
     return {
-        "success": True,
+        "success": failed_count == 0,
+        "status": "success" if failed_count == 0 else ("partial" if success_count else "failed"),
         "dispatched_count": len(leads_to_send),
         "success_count": success_count,
         "failed_count": failed_count,
