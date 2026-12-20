@@ -16,12 +16,13 @@ from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from sqlalchemy import select
 
 from app.config import settings
 from app.database import engine, Base, AsyncSessionLocal
-from app.models import Course, FAQ, SystemConfig, EmailLog, Lead, ScheduledEmail, WhatsAppLog, ScheduledWhatsAppMessage, EmailSender
+from app.models import Course, FAQ, SystemConfig, EmailLog, Lead, ScheduledEmail, WhatsAppLog, ScheduledWhatsAppMessage, EmailSender, EmailSuppression
 from app.data import SEED_COURSES, SEED_FAQS
 from app.webhook import router as webhook_router
 from app.dashboard_routes import router as dashboard_router
@@ -77,10 +78,14 @@ async def init_db_and_seed():
                 for col, col_type in [
                     ("sender_id", "INTEGER"),
                     ("sender_name", "VARCHAR(100)"),
-                    ("sender_email", "VARCHAR(120)")
+                    ("sender_email", "VARCHAR(120)"),
+                    ("provider_message_id", "VARCHAR(120)")
                 ]:
                     if col not in existing_email_log_cols:
                         await conn.execute(text(f"ALTER TABLE email_logs ADD COLUMN {col} {col_type}"))
+                await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_email_logs_provider_msg_id ON email_logs (provider_message_id)"))
+                await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_email_logs_sent_at ON email_logs (sent_at)"))
+                await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_conversations_last_msg ON conversations (last_message_at)"))
 
                 sched_email_cols_res = await conn.execute(text("PRAGMA table_info(scheduled_emails)"))
                 existing_sched_cols = {row[1] for row in sched_email_cols_res.fetchall()}
@@ -126,6 +131,10 @@ async def init_db_and_seed():
                 await conn.execute(text("ALTER TABLE email_logs ADD COLUMN IF NOT EXISTS sender_id INTEGER"))
                 await conn.execute(text("ALTER TABLE email_logs ADD COLUMN IF NOT EXISTS sender_name VARCHAR(100)"))
                 await conn.execute(text("ALTER TABLE email_logs ADD COLUMN IF NOT EXISTS sender_email VARCHAR(120)"))
+                await conn.execute(text("ALTER TABLE email_logs ADD COLUMN IF NOT EXISTS provider_message_id VARCHAR(120)"))
+                await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_email_logs_provider_msg_id ON email_logs (provider_message_id)"))
+                await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_email_logs_sent_at ON email_logs (sent_at)"))
+                await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_conversations_last_msg ON conversations (last_message_at)"))
                 await conn.execute(text("ALTER TABLE scheduled_emails ADD COLUMN IF NOT EXISTS sender_id INTEGER"))
                 await conn.execute(text("ALTER TABLE scheduled_emails ADD COLUMN IF NOT EXISTS sender_name VARCHAR(100)"))
                 await conn.execute(text("ALTER TABLE scheduled_emails ADD COLUMN IF NOT EXISTS sender_email VARCHAR(120)"))
@@ -162,11 +171,15 @@ async def init_db_and_seed():
             existing_senders = sender_res.scalars().all()
             existing_names = {s.name.lower() for s in existing_senders}
             
+            # Determine verified sending domain (e.g. contact.tektutors.com.ng)
+            verified_from = (settings.SMTP_FROM_EMAIL or "info@contact.tektutors.com.ng").strip()
+            verified_dom = verified_from.split("@")[-1].lower() if ("@" in verified_from and not verified_from.lower().endswith("@gmail.com")) else "contact.tektutors.com.ng"
+
             default_senders_to_seed = [
                 {
                     "name": "Tara from TekTutors",
-                    "email": settings.SMTP_FROM_EMAIL or "tektutorsng@gmail.com",
-                    "reply_to": settings.SMTP_FROM_EMAIL or "tektutorsng@gmail.com",
+                    "email": verified_from,
+                    "reply_to": verified_from,
                     "role_title": "Lead Admissions Advisor",
                     "phone_or_whatsapp": "+234 911 212 0531",
                     "signature_markdown": "Best regards,\n**Tara Owolabi**\nLead Admissions Advisor | TekTutors Academy\nWhatsApp: +234 911 212 0531\nWebsite: https://tektutors.com.ng",
@@ -177,8 +190,8 @@ async def init_db_and_seed():
                 },
                 {
                     "name": "Charles from TekTutors",
-                    "email": "charles@tektutors.com.ng",
-                    "reply_to": settings.SMTP_FROM_EMAIL or "tektutorsng@gmail.com",
+                    "email": f"charles@{verified_dom}",
+                    "reply_to": verified_from,
                     "role_title": "Founder & Senior Data Mentor",
                     "phone_or_whatsapp": "+234 911 212 0531",
                     "signature_markdown": "To your accelerated career,\n**Charles Owolabi**\nFounder & Lead Mentor | TekTutors Academy\nDirect Mentorship & Portfolio Reviews\nWebsite: https://tektutors.com.ng",
@@ -189,8 +202,8 @@ async def init_db_and_seed():
                 },
                 {
                     "name": "Ben from TekTutors",
-                    "email": "ben@tektutors.com.ng",
-                    "reply_to": settings.SMTP_FROM_EMAIL or "tektutorsng@gmail.com",
+                    "email": f"ben@{verified_dom}",
+                    "reply_to": verified_from,
                     "role_title": "Academic Success & Career Advisor",
                     "phone_or_whatsapp": "+234 911 212 0531",
                     "signature_markdown": "Warm regards,\n**Ben Okon**\nAcademic Success & Career Advisor | TekTutors Academy\nWhatsApp: +234 911 212 0531\nWebsite: https://tektutors.com.ng",
@@ -201,8 +214,8 @@ async def init_db_and_seed():
                 },
                 {
                     "name": "Agnes from TekTutors",
-                    "email": "agnes@tektutors.com.ng",
-                    "reply_to": settings.SMTP_FROM_EMAIL or "tektutorsng@gmail.com",
+                    "email": f"agnes@{verified_dom}",
+                    "reply_to": verified_from,
                     "role_title": "Senior Student Admissions Advisor",
                     "phone_or_whatsapp": "+234 911 212 0531",
                     "signature_markdown": "Sincerely,\n**Agnes Adebayo**\nStudent Admissions Advisor | TekTutors Academy\nWhatsApp: +234 911 212 0531\nWebsite: https://tektutors.com.ng",
@@ -213,8 +226,8 @@ async def init_db_and_seed():
                 },
                 {
                     "name": "TekTutors Admissions",
-                    "email": "admissions@tektutors.com.ng",
-                    "reply_to": settings.SMTP_FROM_EMAIL or "tektutorsng@gmail.com",
+                    "email": f"admissions@{verified_dom}",
+                    "reply_to": verified_from,
                     "role_title": "Admissions & Enrollments Desk",
                     "phone_or_whatsapp": "+234 911 212 0531",
                     "signature_markdown": "Warm regards,\n**TekTutors Admissions Office**\nPractical 1-on-1 Mentorship Academy\nLagos, Nigeria | Global Remote Mentorship\nWhatsApp: +234 911 212 0531",
@@ -225,8 +238,8 @@ async def init_db_and_seed():
                 },
                 {
                     "name": "Academic Mentorship Team",
-                    "email": "mentors@tektutors.com.ng",
-                    "reply_to": settings.SMTP_FROM_EMAIL or "tektutorsng@gmail.com",
+                    "email": f"mentors@{verified_dom}",
+                    "reply_to": verified_from,
                     "role_title": "Senior Industry Practitioners",
                     "phone_or_whatsapp": "+234 911 212 0531",
                     "signature_markdown": "Regards,\n**TekTutors Academic Faculty**\nPractical Data Analytics & AI Mentorship\nDirect 1-on-1 Code & Portfolio Reviews",
@@ -238,6 +251,14 @@ async def init_db_and_seed():
             ]
 
             added_any = False
+            # Migrate any existing unverified @tektutors.com.ng system_default senders to the verified subdomain
+            if verified_dom.endswith(".tektutors.com.ng"):
+                for es in existing_senders:
+                    if es.email and es.email.lower().endswith("@tektutors.com.ng") and (es.provider_type or "system_default") == "system_default":
+                        local_p = es.email.split("@", 1)[0]
+                        es.email = f"{local_p}@{verified_dom}"
+                        added_any = True
+
             for s_info in default_senders_to_seed:
                 # If this sender not yet present in existing senders
                 name_key = s_info["name"].lower()
@@ -247,7 +268,7 @@ async def init_db_and_seed():
 
             if added_any:
                 await db.commit()
-                logger.info("Seeded TekTutors multi-sender identities: Charles, Ben, Agnes, Tara, Admissions.")
+                logger.info("Seeded/aligned TekTutors multi-sender identities to verified sending domain.")
 
             # Seed FAQs
             faq_res = await db.execute(select(FAQ))
@@ -342,6 +363,7 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,

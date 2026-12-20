@@ -556,6 +556,11 @@ async function selectConversation(phone, name) {
         callBtn.href = `tel:+${cleanDigits}`;
         callBtn.title = `Call ${name || 'Prospect'} (+${cleanDigits})`;
     }
+    const waCallBtn = document.getElementById('btn-whatsapp-call-current-prospect');
+    if (waCallBtn) {
+        waCallBtn.href = `https://wa.me/${cleanDigits}`;
+        waCallBtn.title = `Open ${name || 'Prospect'} (+${cleanDigits}) in WhatsApp App to place a WhatsApp Voice/Video Call`;
+    }
     document.getElementById('handoff-controls-bar').style.display = 'flex';
     document.getElementById('human-input-area').style.display = 'flex';
 

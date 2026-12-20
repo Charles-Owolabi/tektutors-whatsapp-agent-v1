@@ -221,6 +221,7 @@ class SingleEmailSendRequest(BaseModel):
     body: str
     campaign_type: str = "follow_up"  # follow_up, marketing, promotional, direct
     lead_id: Optional[int] = None
+    course_name: Optional[str] = None
     cta_text: Optional[str] = "Register Online"
     cta_url: Optional[str] = "https://tektutors.com.ng/registration"
     sender_id: Optional[Union[int, str]] = None

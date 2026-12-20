@@ -16,9 +16,166 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.database import AsyncSessionLocal
-from app.models import EmailLog, Lead, ScheduledEmail, EmailSender
+from app.models import EmailLog, Lead, ScheduledEmail, EmailSender, EmailSuppression
 
 logger = logging.getLogger(__name__)
+
+# Minimum hours between automated scheduled/drip emails to the same recipient (prevents spam bursts after downtime)
+DRIP_MIN_COOLDOWN_HOURS = 20
+
+# Persistent HTTPX client for Resend/Brevo connection pooling
+_email_http_client = None
+
+def _get_email_http_client():
+    global _email_http_client
+    import httpx
+    if _email_http_client is None or _email_http_client.is_closed:
+        _email_http_client = httpx.AsyncClient(
+            timeout=15.0,
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=20)
+        )
+    return _email_http_client
+
+
+def _build_unsubscribe_url(recipient_email: str = "") -> str:
+    """Build live unsubscribe URL pointing to the deployed app when configured, falling back to tektutors.com.ng."""
+    public_base = (os.getenv("PUBLIC_BASE_URL") or "").strip().rstrip("/")
+    if not public_base:
+        railway_domain = (os.getenv("RAILWAY_PUBLIC_DOMAIN") or "").strip()
+        if railway_domain:
+            public_base = f"https://{railway_domain}" if not railway_domain.startswith("http") else railway_domain.rstrip("/")
+    if not public_base:
+        public_base = "https://tektutors.com.ng"
+
+    clean = (recipient_email or "").strip().lower()
+    if clean:
+        return f"{public_base}/unsubscribe?email={urllib.parse.quote(clean)}"
+    return f"{public_base}/unsubscribe"
+
+
+async def is_email_suppressed(email: str) -> Optional[str]:
+    """Return suppression reason ('unsubscribed', 'bounced', 'complained') if address is suppressed, else None."""
+    clean = (email or "").strip().lower()
+    if not clean or "@" not in clean:
+        return None
+    try:
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(EmailSuppression).where(EmailSuppression.email == clean).limit(1))
+            rec = res.scalar_one_or_none()
+            return rec.reason if rec else None
+    except Exception as e:
+        logger.warning(f"Suppression lookup skipped for {clean}: {e}")
+        return None
+
+
+async def add_email_suppression(email: str, reason: str = "unsubscribed", source: str = "user_request") -> Dict[str, Any]:
+    """
+    Permanently suppress an email address (unsubscribed / bounced / complained) and
+    cancel all pending or paused scheduled drip emails for that address.
+    """
+    clean = (email or "").strip().lower()
+    if not clean or "@" not in clean:
+        return {"success": False, "error": "Invalid email address"}
+
+    cancelled_count = 0
+    async with AsyncSessionLocal() as db:
+        res = await db.execute(select(EmailSuppression).where(EmailSuppression.email == clean).limit(1))
+        rec = res.scalar_one_or_none()
+        if not rec:
+            rec = EmailSuppression(email=clean, reason=reason, source=source)
+            db.add(rec)
+        else:
+            rec.reason = reason
+            rec.source = source
+
+        # Cancel all pending/paused scheduled emails for this address
+        sched_res = await db.execute(
+            select(ScheduledEmail).where(
+                ScheduledEmail.recipient_email == clean,
+                ScheduledEmail.status.in_(["pending", "paused"])
+            )
+        )
+        for item in sched_res.scalars().all():
+            item.status = "cancelled"
+            item.error_message = f"Suppressed ({reason})"
+            cancelled_count += 1
+
+        await db.commit()
+
+    logger.info(f"Email '{clean}' added to suppression list (reason={reason}, cancelled_scheduled={cancelled_count})")
+    return {
+        "success": True,
+        "email": clean,
+        "reason": reason,
+        "cancelled_scheduled": cancelled_count
+    }
+
+
+async def handle_resend_webhook_event(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Process Resend webhook events (email.delivered, email.bounced, email.complained,
+    email.delivery_delayed, email.opened, email.clicked) to maintain accurate delivery telemetry
+    and automatically suppress hard bounces and spam complaints.
+    """
+    event_type = (payload.get("type") or "").strip().lower()
+    data = payload.get("data") or {}
+    msg_id = (data.get("email_id") or data.get("id") or "").strip()
+    to_list = data.get("to") or []
+    recipient = (to_list[0] if isinstance(to_list, list) and to_list else str(to_list or "")).strip().lower()
+
+    status_map = {
+        "email.delivered": "delivered",
+        "email.bounced": "bounced",
+        "email.complained": "complained",
+        "email.delivery_delayed": "sent",
+        "email.opened": "opened",
+        "email.clicked": "clicked",
+    }
+    mapped_status = status_map.get(event_type)
+    updated_log_id = None
+
+    if mapped_status:
+        async with AsyncSessionLocal() as db:
+            log_rec = None
+            if msg_id:
+                res = await db.execute(
+                    select(EmailLog).where(EmailLog.provider_message_id == msg_id).order_by(EmailLog.id.desc()).limit(1)
+                )
+                log_rec = res.scalar_one_or_none()
+            if not log_rec and recipient:
+                res = await db.execute(
+                    select(EmailLog).where(EmailLog.recipient_email == recipient).order_by(EmailLog.id.desc()).limit(1)
+                )
+                log_rec = res.scalar_one_or_none()
+
+            if log_rec:
+                # Don't downgrade clicked/opened back to delivered
+                priority = {"sent": 1, "delivered": 2, "opened": 3, "clicked": 4, "bounced": 5, "complained": 5, "failed": 5}
+                if priority.get(mapped_status, 0) >= priority.get(log_rec.status or "sent", 0):
+                    log_rec.status = mapped_status
+                if event_type == "email.bounced":
+                    bounce_msg = (data.get("bounce") or {}).get("message") if isinstance(data.get("bounce"), dict) else "Hard bounce reported by Resend"
+                    log_rec.error_message = str(bounce_msg)[:500]
+                elif event_type == "email.complained":
+                    log_rec.error_message = "Recipient marked email as spam (complaint)"
+                await db.commit()
+                updated_log_id = log_rec.id
+
+    # Auto-suppress bounces and spam complaints immediately
+    suppressed = False
+    if recipient and event_type in ("email.bounced", "email.complained"):
+        reason = "bounced" if event_type == "email.bounced" else "complained"
+        await add_email_suppression(recipient, reason=reason, source="resend_webhook")
+        suppressed = True
+
+    return {
+        "status": "processed",
+        "event_type": event_type,
+        "provider_message_id": msg_id,
+        "recipient": recipient,
+        "updated_log_id": updated_log_id,
+        "suppressed": suppressed
+    }
 
 # Pre-built high-converting email campaign templates
 PREBUILT_EMAIL_TEMPLATES = [
@@ -663,7 +820,7 @@ def render_plain_text_email(
     ] + sig_lines
 
     if include_unsub:
-        unsub_line = f"To unsubscribe: https://tektutors.com.ng/unsubscribe?email={urllib.parse.quote(clean_email)}" if clean_email else "To unsubscribe: https://tektutors.com.ng/unsubscribe"
+        unsub_line = f"To unsubscribe: {_build_unsubscribe_url(clean_email)}"
         lines.extend(["", unsub_line])
     else:
         lines.extend(["", "P.S. If you'd rather not hear from me regarding this mentorship cohort, please reply to let me know."])
@@ -733,36 +890,100 @@ def render_branded_email_html(
 
     # Unsubscribe link for CAN-SPAM / RFC 8058 deliverability compliance
     clean_recipient_email = (recipient_email or "").strip().lower()
-    unsub_url = f"https://tektutors.com.ng/unsubscribe?email={urllib.parse.quote(clean_recipient_email)}" if clean_recipient_email else "https://tektutors.com.ng/unsubscribe"
+    unsub_url = _build_unsubscribe_url(clean_recipient_email)
 
     # Pre-substitute tara_chat_url token if in body
     rendered_body = body_markdown.replace("{{tara_chat_url}}", active_tara_chat_url)
 
-    # Format Markdown body paragraphs and list items
+    def _inline_md_to_html(text_seg: str) -> str:
+        s = re.sub(r'\*\*([^*]+)\*\*', r'<strong style="color: #0f172a; font-weight: 700;">\1</strong>', text_seg)
+        s = re.sub(r'\*([^*]+)\*', r'<em style="color: #334155;">\1</em>', s)
+        s = re.sub(
+            r'\[([^\]]+)\]\(([^)]+)\)',
+            r'<a href="\2" target="_blank" style="color: ' + active_primary_color + r'; font-weight: 600; text-decoration: underline;">\1</a>',
+            s
+        )
+        return s
+
+    # Format Markdown headings, callouts, bullet cards, and paragraphs cleanly
     paragraphs = [p.strip() for p in rendered_body.split("\n\n") if p.strip()]
     formatted_paras = []
-    
+
     for p in paragraphs:
-        if any(p.startswith(prefix) for prefix in ["•", "-", "✅", "1.", "2.", "3."]):
-            lines = p.split("\n")
-            items = []
-            for line in lines:
-                clean_line = re.sub(r'^[•\-\*✅\d\.]+\s*', '', line.strip())
-                clean_line = re.sub(r'\*\*([^*]+)\*\*', r'<strong>\1</strong>', clean_line)
-                clean_line = re.sub(r'\*([^*]+)\*', r'<em>\1</em>', clean_line)
-                clean_line = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2" target="_blank" style="color: ' + active_primary_color + r'; font-weight: 600; text-decoration: underline;">\1</a>', clean_line)
-                items.append(f'<li style="margin-bottom: 8px; line-height: 1.6;">{clean_line}</li>')
-            formatted_paras.append(f'<ul style="padding-left: 20px; color: #334155; margin: 16px 0;">{"".join(items)}</ul>')
+        # Handle markdown headings (### Heading or ## Heading) even if followed by lines in same block
+        block_lines = [ln for ln in p.split("\n") if ln.strip()]
+        if block_lines and re.match(r'^#{1,6}\s+', block_lines[0].strip()):
+            heading_txt = re.sub(r'^#{1,6}\s*', '', block_lines[0].strip())
+            heading_txt = _inline_md_to_html(heading_txt)
+            formatted_paras.append(
+                f'<h2 style="margin: 22px 0 10px 0; font-size: 16px; font-weight: 800; color: #0f172a; letter-spacing: -0.2px; padding-bottom: 6px; border-bottom: 2px solid #f1f5f9;">{heading_txt}</h2>'
+            )
+            remaining = block_lines[1:]
+            if not remaining:
+                continue
+            p = "\n".join(remaining)
+            block_lines = remaining
+
+        # Detect bullet / numbered list blocks
+        is_list_block = all(
+            re.match(r'^([•\-\*✅🔹👉]|\d+[\.\)])\s+', ln.strip()) or ln.strip().startswith(("•", "-", "✅", "🔹"))
+            for ln in block_lines
+        ) or any(p.startswith(prefix) for prefix in ["•", "- ", "* ", "✅", "🔹", "1.", "2.", "3."])
+
+        if is_list_block:
+            items_html = []
+            for line in block_lines:
+                stripped = line.strip()
+                if re.match(r'^#{1,6}\s+', stripped):
+                    sub_h = _inline_md_to_html(re.sub(r'^#{1,6}\s*', '', stripped))
+                    items_html.append(
+                        f'<tr><td colspan="2" style="padding: 4px 0 8px 0; font-size: 14px; font-weight: 700; color: #0f172a;">{sub_h}</td></tr>'
+                    )
+                    continue
+                is_numbered = re.match(r'^(\d+)[\.\)]\s+(.*)', stripped)
+                if is_numbered:
+                    marker = f'<span style="display: inline-block; width: 20px; height: 20px; line-height: 20px; text-align: center; background: {active_primary_color}; color: #ffffff; border-radius: 50%; font-size: 11px; font-weight: 700;">{is_numbered.group(1)}</span>'
+                    clean_line = _inline_md_to_html(is_numbered.group(2))
+                else:
+                    is_check = stripped.startswith("✅")
+                    marker_color = "#10b981" if is_check else active_primary_color
+                    marker_char = "&#10003;" if is_check else "&#9679;"
+                    marker_size = "13px" if is_check else "9px"
+                    clean_raw = re.sub(r'^[•\-\*✅🔹👉]+\s*', '', stripped)
+                    clean_line = _inline_md_to_html(clean_raw)
+                    marker = f'<span style="color: {marker_color}; font-size: {marker_size}; font-weight: 800; line-height: 1.5;">{marker_char}</span>'
+
+                items_html.append(
+                    f'<tr>'
+                    f'<td width="24" valign="top" style="padding: 5px 8px 5px 0;">{marker}</td>'
+                    f'<td valign="top" style="padding: 4px 0 6px 0; font-size: 14.5px; line-height: 1.6; color: #334155;">{clean_line}</td>'
+                    f'</tr>'
+                )
+            formatted_paras.append(
+                f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid {active_primary_color}; border-radius: 10px; margin: 18px 0;">'
+                f'<tr><td style="padding: 14px 18px;">'
+                f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0">{"".join(items_html)}</table>'
+                f'</td></tr></table>'
+            )
+        elif p.startswith(">"):
+            quote_text = _inline_md_to_html(re.sub(r'^>\s*', '', p, flags=re.MULTILINE).replace("\n", "<br>"))
+            formatted_paras.append(
+                f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #fff7ed; border-left: 4px solid {active_primary_color}; border-radius: 8px; margin: 18px 0;">'
+                f'<tr><td style="padding: 14px 18px; font-size: 14.5px; line-height: 1.6; color: #7c2d12; font-style: italic;">{quote_text}</td></tr></table>'
+            )
         else:
-            p_html = re.sub(r'\*\*([^*]+)\*\*', r'<strong>\1</strong>', p)
-            p_html = re.sub(r'\*([^*]+)\*', r'<em>\1</em>', p_html)
-            p_html = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2" target="_blank" style="color: ' + active_primary_color + r'; font-weight: 600; text-decoration: underline;">\1</a>', p_html)
-            p_html = p_html.replace("\n", "<br>")
-            formatted_paras.append(f'<p style="margin: 0 0 16px 0; line-height: 1.65; color: #334155; font-size: 15px;">{p_html}</p>')
+            p_html = _inline_md_to_html(p).replace("\n", "<br>")
+            formatted_paras.append(
+                f'<p style="margin: 0 0 16px 0; line-height: 1.7; color: #334155; font-size: 15px;">{p_html}</p>'
+            )
 
     body_content_html = "\n".join(formatted_paras)
 
-    # 1. Render Header
+    # Compute clean advisor monogram initials for avatar circle (e.g. "Tara Owolabi" -> "TO")
+    name_parts = [pt for pt in re.sub(r'[^A-Za-z\s]', '', active_sender_name).split() if pt]
+    advisor_initials = (name_parts[0][0] + name_parts[-1][0]).upper() if len(name_parts) >= 2 else (name_parts[0][:2].upper() if name_parts else "TT")
+
+    # 1. Render Executive Brand Header
     if active_custom_header and active_custom_header.strip():
         header_markup = active_custom_header.strip()
     else:
@@ -771,26 +992,42 @@ def render_branded_email_html(
         else:
             styled_title = active_header_title.strip()
 
-        subtitle_markup = f'<div style="font-size: 12px; color: #94a3b8; margin-top: 4px; font-weight: 500;">{active_header_subtitle.strip()}</div>' if active_header_subtitle.strip() else ''
-        
+        subtitle_markup = (
+            f'<div style="font-size: 12px; color: #cbd5e1; margin-top: 3px; font-weight: 400; letter-spacing: 0.1px;">{active_header_subtitle.strip()}</div>'
+            if active_header_subtitle.strip() else ''
+        )
+
         badge_markup = ""
         if active_header_badge.strip():
-            badge_markup = f"""<td align="right">
-              <span style="display: inline-block; padding: 4px 10px; background: rgba(235, 103, 17, 0.18); border: 1px solid {active_primary_color}; color: {active_primary_color}; font-size: 11px; font-weight: 700; border-radius: 20px; text-transform: uppercase; letter-spacing: 0.5px;">
-                {active_header_badge.strip()}
+            badge_markup = f"""<td align="right" valign="middle">
+              <span style="display: inline-block; padding: 6px 12px; background-color: rgba(235, 103, 17, 0.16); border: 1px solid {active_primary_color}; color: #fdba74; font-size: 10.5px; font-weight: 700; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.6px; white-space: nowrap;">
+                &#9733; {active_header_badge.strip()}
               </span>
             </td>"""
 
-        header_markup = f"""<!-- Header Banner -->
+        header_markup = f"""<!-- Top Brand Accent Bar -->
           <tr>
-            <td style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 32px 28px; text-align: left; border-bottom: 3px solid {active_primary_color};">
-              <table width="100%" role="presentation">
+            <td style="height: 5px; background: linear-gradient(90deg, {active_primary_color} 0%, #fb923c 50%, #38bdf8 100%); background-color: {active_primary_color}; font-size: 0; line-height: 0;">&nbsp;</td>
+          </tr>
+          <!-- Executive Header Banner -->
+          <tr>
+            <td style="background: linear-gradient(135deg, #0b132b 0%, #172554 65%, #1e293b 100%); background-color: #0f172a; padding: 28px 32px; text-align: left;">
+              <table width="100%" role="presentation" cellspacing="0" cellpadding="0">
                 <tr>
-                  <td>
-                    <div style="font-size: 22px; font-weight: 800; color: #ffffff; letter-spacing: -0.5px;">
-                      {styled_title}
-                    </div>
-                    {subtitle_markup}
+                  <td valign="middle">
+                    <table role="presentation" cellspacing="0" cellpadding="0">
+                      <tr>
+                        <td width="42" valign="middle" style="padding-right: 12px;">
+                          <div style="width: 40px; height: 40px; line-height: 40px; text-align: center; border-radius: 10px; background: linear-gradient(135deg, {active_primary_color} 0%, #f97316 100%); background-color: {active_primary_color}; color: #ffffff; font-size: 16px; font-weight: 800; letter-spacing: -0.5px;">TT</div>
+                        </td>
+                        <td valign="middle">
+                          <div style="font-size: 22px; font-weight: 800; color: #ffffff; letter-spacing: -0.5px; line-height: 1.1;">
+                            {styled_title}
+                          </div>
+                          {subtitle_markup}
+                        </td>
+                      </tr>
+                    </table>
                   </td>
                   {badge_markup}
                 </tr>
@@ -810,25 +1047,25 @@ def render_branded_email_html(
                 num_only = re.sub(r'[^\d]', '', raw_phone)
                 if not num_only.startswith("234"):
                     num_only = "234" + num_only.lstrip("0")
-                linked_phone = f'<a href="https://wa.me/{num_only}" style="color: #00a884; font-weight: 600; text-decoration: none;">{raw_phone}</a>'
+                linked_phone = f'<a href="https://wa.me/{num_only}" style="color: #059669; font-weight: 700; text-decoration: none;">{raw_phone}</a>'
                 contact_line = contact_line.replace(raw_phone, linked_phone)
 
         extra_markup = f'<p style="margin: 8px 0 0 0; font-size: 11px; color: #94a3b8; line-height: 1.4;">{active_footer_extra.strip()}</p>' if active_footer_extra.strip() else ''
 
         footer_markup = f"""<!-- Footer -->
           <tr>
-            <td style="background-color: #f8fafc; padding: 24px 32px; border-top: 1px solid #e2e8f0; text-align: center;">
-              <p style="margin: 0 0 8px 0; font-size: 12px; color: #64748b; line-height: 1.5;">
+            <td style="background-color: #f8fafc; padding: 24px 32px 28px 32px; border-top: 1px solid #e2e8f0; text-align: center;">
+              <p style="margin: 0 0 8px 0; font-size: 12.5px; color: #475569; line-height: 1.55;">
                 {contact_line}
               </p>
-              <p style="margin: 0 0 8px 0; font-size: 11px; color: #94a3b8; line-height: 1.4;">
-                TekTutors Academy &bull; Accredited 1-on-1 Practical Mentorship &bull; Lagos, Nigeria
+              <p style="margin: 0 0 10px 0; font-size: 11.5px; color: #94a3b8; line-height: 1.4;">
+                TekTutors Academy &bull; Live 1-on-1 Data Analytics &amp; AI Mentorship &bull; Lagos, Nigeria &amp; Global Remote
               </p>
-              <p style="margin: 0; font-size: 11px; color: #94a3b8;">
-                &copy; {datetime.datetime.now().year} {active_footer_copyright.strip()} &bull; 
-                <a href="https://tektutors.com.ng" style="color: #64748b; text-decoration: none;">tektutors.com.ng</a> &bull;
-                <a href="{unsub_url}" style="color: #94a3b8; text-decoration: underline;">Unsubscribe</a> &bull;
-                <a href="https://tektutors.com.ng/privacy" style="color: #94a3b8; text-decoration: underline;">Privacy Policy</a>
+              <p style="margin: 0; font-size: 11.5px; color: #94a3b8;">
+                &copy; {datetime.datetime.now().year} {active_footer_copyright.strip()} &bull;
+                <a href="https://tektutors.com.ng" style="color: #64748b; text-decoration: none; font-weight: 600;">tektutors.com.ng</a> &bull;
+                <a href="{unsub_url}" style="color: #64748b; text-decoration: underline;">Unsubscribe</a> &bull;
+                <a href="https://tektutors.com.ng/privacy" style="color: #64748b; text-decoration: underline;">Privacy Policy</a>
               </p>
               {extra_markup}
             </td>
@@ -838,19 +1075,23 @@ def render_branded_email_html(
     if sender_signature_markdown and sender_signature_markdown.strip():
         sig_html_lines = []
         for s_line in sender_signature_markdown.strip().split("\n"):
-            sl = re.sub(r'\*\*([^*]+)\*\*', r'<strong>\1</strong>', s_line)
+            sl = re.sub(r'\*\*([^*]+)\*\*', r'<strong style="color: #0f172a;">\1</strong>', s_line)
             sl = re.sub(r'\*([^*]+)\*', r'<em>\1</em>', sl)
-            sl = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2" target="_blank" style="color: #1a73e8; text-decoration: underline;">\1</a>', sl)
-            sig_html_lines.append(f'<p style="margin: 0 0 4px 0;">{sl}</p>')
+            sl = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2" target="_blank" style="color: ' + active_primary_color + r'; text-decoration: underline;">\1</a>', sl)
+            sig_html_lines.append(f'<p style="margin: 0 0 3px 0; font-size: 13.5px; color: #475569; line-height: 1.5;">{sl}</p>')
         rendered_signature_html = "".join(sig_html_lines)
     else:
-        rendered_signature_html = f"""<p style="margin: 0 0 4px 0;">Best regards,</p>
-    <p style="margin: 0 0 4px 0; font-weight: bold; color: #111111;">{active_sender_name}</p>
-    <p style="margin: 0 0 4px 0; color: #555555; font-size: 13px;">{active_sender_title} &bull; TekTutors Academy</p>
-    <p style="margin: 0 0 4px 0; font-size: 13px;">WhatsApp: <a href="{active_tara_chat_url}" target="_blank" style="color: #059669; text-decoration: none;">{active_sender_phone}</a> &bull; Website: <a href="https://tektutors.com.ng" target="_blank" style="color: #1a73e8; text-decoration: underline;">tektutors.com.ng</a></p>"""
+        rendered_signature_html = f"""<p style="margin: 0 0 3px 0; font-size: 13.5px; color: #475569;">Warm regards,</p>
+    <p style="margin: 0 0 2px 0; font-weight: 800; font-size: 14.5px; color: #0f172a;">{active_sender_name}</p>
+    <p style="margin: 0 0 4px 0; color: #64748b; font-size: 12.5px;">{active_sender_title} &bull; TekTutors Academy</p>
+    <p style="margin: 0; font-size: 12.5px; color: #475569;">WhatsApp: <a href="{active_tara_chat_url}" target="_blank" style="color: #059669; font-weight: 700; text-decoration: none;">{active_sender_phone}</a> &bull; Web: <a href="https://tektutors.com.ng" target="_blank" style="color: {active_primary_color}; text-decoration: underline;">tektutors.com.ng</a></p>"""
 
     if layout_style == "conversational":
-        cta_markup = f'<p style="margin: 20px 0;"><a href="{cta_url}" target="_blank" style="color: #1a73e8; text-decoration: underline;">{cta_text} &rarr;</a></p>' if cta_text and cta_text.strip() else ''
+        cta_markup = (
+            f'<table role="presentation" cellspacing="0" cellpadding="0" style="margin: 22px 0;"><tr><td style="border-radius: 8px; background-color: {active_primary_color};">'
+            f'<a href="{cta_url}" target="_blank" style="display: inline-block; padding: 12px 24px; font-size: 14px; font-weight: 700; color: #ffffff; text-decoration: none; border-radius: 8px;">{cta_text} &rarr;</a>'
+            f'</td></tr></table>'
+        ) if cta_text and cta_text.strip() else ''
         return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -858,21 +1099,43 @@ def render_branded_email_html(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{subject}</title>
 </head>
-<body style="margin: 0; padding: 20px; background-color: #ffffff;">
-<div dir="ltr" style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.6; color: #222222; max-width: 600px;">
+<body style="margin: 0; padding: 24px 16px; background-color: #f8fafc;">
+<div dir="ltr" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 15px; line-height: 1.65; color: #1e293b; max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-top: 4px solid {active_primary_color}; border-radius: 12px; padding: 28px 30px;">
   {body_content_html}
 
   {cta_markup}
 
-  <div style="margin-top: 24px; color: #333333; font-size: 14px; line-height: 1.5;">
+  <div style="margin-top: 24px; padding-top: 18px; border-top: 1px solid #e2e8f0; color: #334155; font-size: 14px; line-height: 1.55;">
     {rendered_signature_html}
-    <p style="margin: 20px 0 0 0; font-size: 11px; color: #888888; line-height: 1.4;">
-      P.S. If you'd rather not hear from me regarding this mentorship cohort, please reply to let me know.
+    <p style="margin: 16px 0 0 0; font-size: 11.5px; color: #94a3b8; line-height: 1.45;">
+      P.S. Simply reply to this email anytime, or <a href="{unsub_url}" style="color: #94a3b8; text-decoration: underline;">unsubscribe here</a> if you'd rather not hear about upcoming cohorts.
     </p>
   </div>
 </div>
 </body>
 </html>"""
+
+    cta_section_html = ""
+    if cta_text and cta_text.strip():
+        cta_section_html = f"""<!-- Primary CTA Card -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin: 28px 0 24px 0;">
+                <tr>
+                  <td align="center" style="padding: 20px 20px; background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%); background-color: #fff7ed; border: 1px solid #fed7aa; border-radius: 12px;">
+                    <table role="presentation" cellspacing="0" cellpadding="0">
+                      <tr>
+                        <td align="center" style="border-radius: 10px; background: linear-gradient(135deg, {active_primary_color} 0%, #f97316 100%); background-color: {active_primary_color}; box-shadow: 0 6px 18px rgba(235, 103, 17, 0.32);">
+                          <a href="{cta_url}" target="_blank" style="display: inline-block; padding: 14px 32px; font-size: 15px; font-weight: 800; color: #ffffff; text-decoration: none; border-radius: 10px; letter-spacing: 0.2px;">
+                            {cta_text} &rarr;
+                          </a>
+                        </td>
+                      </tr>
+                    </table>
+                    <div style="margin-top: 10px; font-size: 12px; color: #9a3412; font-weight: 500;">
+                      Flexible ₦100,000/month billing &bull; Save 10% (₦90,000) upfront &bull; Cancel anytime
+                    </div>
+                  </td>
+                </tr>
+              </table>"""
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -881,57 +1144,81 @@ def render_branded_email_html(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{subject}</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
-  <!-- Hidden Preheader (Prevents awkward HTML code preview in Gmail/Outlook) -->
-  <div style="display: none; max-height: 0px; overflow: hidden; mso-hide: all; font-size: 1px; line-height: 1px; color: #ffffff; opacity: 0;">
-    Personalized roadmap &amp; 1-on-1 mentorship details with TekTutors.&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
+<body style="margin: 0; padding: 0; background-color: #eef2f6; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
+  <!-- Hidden Preheader -->
+  <div style="display: none; max-height: 0px; overflow: hidden; mso-hide: all; font-size: 1px; line-height: 1px; color: #eef2f6; opacity: 0;">
+    {subject} — Personalized 1-on-1 mentorship roadmap from TekTutors Academy.&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
   </div>
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f1f5f9; padding: 32px 16px;">
+
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #eef2f6; padding: 28px 14px;">
     <tr>
       <td align="center">
-        <!-- Main Card Container -->
-        <table role="presentation" width="100%" style="max-width: 600px; background-color: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.06); border: 1px solid #e2e8f0;">
+        <!-- Main Executive Card Container -->
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width: 620px; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 14px 36px rgba(15, 23, 42, 0.08); border: 1px solid #e2e8f0;">
           
           {header_markup}
 
           <!-- Email Content Body -->
           <tr>
-            <td style="padding: 36px 32px 28px 32px;">
-              <h1 style="margin: 0 0 20px 0; font-size: 20px; font-weight: 700; color: #0f172a; line-height: 1.35;">
+            <td style="padding: 34px 34px 26px 34px;">
+              <!-- Eyebrow Tag -->
+              <div style="margin-bottom: 10px;">
+                <span style="display: inline-block; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.9px; color: {active_primary_color}; background-color: #fff7ed; padding: 4px 10px; border-radius: 6px; border: 1px solid #ffedd5;">
+                  Personalized Mentorship Update
+                </span>
+              </div>
+
+              <!-- Crisp Headline -->
+              <h1 style="margin: 0 0 22px 0; font-size: 22px; font-weight: 800; color: #0f172a; line-height: 1.32; letter-spacing: -0.4px;">
                 {subject}
               </h1>
 
               {body_content_html}
 
-              <!-- Primary CTA Button -->
-              <table role="presentation" cellspacing="0" cellpadding="0" style="margin: 32px 0 16px 0;">
+              {cta_section_html}
+
+              <!-- 3-Column Social Proof & Academy Highlights Bar -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #0f172a; border-radius: 12px; margin: 4px 0 22px 0; overflow: hidden;">
                 <tr>
-                  <td align="left" style="border-radius: 8px; background: {active_primary_color};">
-                    <a href="{cta_url}" target="_blank" style="display: inline-block; padding: 14px 28px; font-size: 15px; font-weight: 700; color: #ffffff; text-decoration: none; border-radius: 8px; letter-spacing: 0.2px;">
-                      {cta_text} &rarr;
-                    </a>
+                  <td width="33.3%" align="center" style="padding: 16px 8px; border-right: 1px solid rgba(255,255,255,0.08);">
+                    <div style="font-size: 17px; font-weight: 800; color: {active_primary_color}; line-height: 1.2;">1,200+</div>
+                    <div style="font-size: 11px; color: #cbd5e1; margin-top: 3px;">Graduates Trained</div>
+                  </td>
+                  <td width="33.3%" align="center" style="padding: 16px 8px; border-right: 1px solid rgba(255,255,255,0.08);">
+                    <div style="font-size: 17px; font-weight: 800; color: #38bdf8; line-height: 1.2;">1-on-1 Live</div>
+                    <div style="font-size: 11px; color: #cbd5e1; margin-top: 3px;">Private Mentor</div>
+                  </td>
+                  <td width="33.3%" align="center" style="padding: 16px 8px;">
+                    <div style="font-size: 17px; font-weight: 800; color: #34d399; line-height: 1.2;">3 Capstones</div>
+                    <div style="font-size: 11px; color: #cbd5e1; margin-top: 3px;">Employer Portfolio</div>
                   </td>
                 </tr>
               </table>
 
-              <!-- Dedicated Chat on WhatsApp Action Box -->
-              <table role="presentation" width="100%" style="background: linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%); border: 1.5px solid #86efac; border-radius: 10px; margin: 20px 0 24px 0; padding: 18px 20px;">
+              <!-- Dedicated Executive Advisor & WhatsApp Direct Card -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background: linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%); background-color: #f0fdf4; border: 1.5px solid #86efac; border-radius: 12px; margin: 0 0 22px 0;">
                 <tr>
-                  <td>
-                    <table role="presentation" width="100%">
+                  <td style="padding: 20px 22px;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                       <tr>
-                        <td width="36" valign="top" style="font-size: 26px; line-height: 1; padding-right: 12px;">
-                          💬
+                        <td width="48" valign="top" style="padding-right: 14px;">
+                          <div style="width: 44px; height: 44px; line-height: 44px; text-align: center; border-radius: 50%; background: linear-gradient(135deg, #16a34a 0%, #25D366 100%); background-color: #16a34a; color: #ffffff; font-size: 15px; font-weight: 800; box-shadow: 0 4px 12px rgba(22, 163, 74, 0.25);">
+                            {advisor_initials}
+                          </div>
                         </td>
                         <td valign="top">
-                          <div style="font-size: 14px; font-weight: 700; color: #065f46; margin-bottom: 4px;">
-                            Have Questions? Chat Directly with {active_sender_name} on WhatsApp
-                            <span style="font-size: 11px; background: rgba(37,211,102,0.22); color: #047857; padding: 2px 8px; border-radius: 12px; margin-left: 6px; font-weight: 700;">{active_sender_phone}</span>
+                          <div style="font-size: 14.5px; font-weight: 800; color: #064e3b; margin-bottom: 4px; line-height: 1.35;">
+                            💬 Have Questions? Chat Directly with {active_sender_name} on WhatsApp
                           </div>
-                          <div style="font-size: 13px; color: #047857; line-height: 1.5; margin-bottom: 12px;">
-                            <strong>{active_sender_name}</strong> ({active_sender_title}) is available directly on WhatsApp at <strong>{active_sender_phone}</strong> to discuss course tracks, syllabus roadmaps, flexible installment options, or to get matched with your 1-on-1 mentor.
+                          <div style="margin-bottom: 10px;">
+                            <span style="display: inline-block; font-size: 11px; background-color: #dcfce7; border: 1px solid #86efac; color: #166534; padding: 2px 9px; border-radius: 999px; font-weight: 700;">
+                              {active_sender_title} &bull; {active_sender_phone}
+                            </span>
                           </div>
-                          <a href="{active_tara_chat_url}" target="_blank" style="display: inline-block; background-color: #25D366; color: #ffffff; font-size: 13px; font-weight: 700; padding: 10px 22px; border-radius: 6px; text-decoration: none; box-shadow: 0 2px 6px rgba(37,211,102,0.25);">
+                          <div style="font-size: 13px; color: #065f46; line-height: 1.55; margin-bottom: 14px;">
+                            Get instant answers on your week-by-week syllabus, flexible weekend schedule, or 1-on-1 mentor pairing directly on WhatsApp.
+                          </div>
+                          <a href="{active_tara_chat_url}" target="_blank" style="display: inline-block; background-color: #16a34a; color: #ffffff; font-size: 13px; font-weight: 700; padding: 10px 20px; border-radius: 8px; text-decoration: none; box-shadow: 0 4px 10px rgba(22, 163, 74, 0.25);">
                             💬 Chat Directly with {active_sender_name.split()[0] if 'Tara' in active_sender_name else active_sender_name} on WhatsApp ({active_sender_phone}) &rarr;
                           </a>
                         </td>
@@ -941,27 +1228,13 @@ def render_branded_email_html(
                 </tr>
               </table>
 
-              <!-- Trust Callout Box -->
-              <table role="presentation" width="100%" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-top: 16px;">
+              <!-- Warm Advisor Sign-Off & Direct Reply Prompt -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-top: 1px solid #e2e8f0; padding-top: 18px;">
                 <tr>
-                  <td>
-                    <div style="font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 4px;">
-                      🎯 The TekTutors Difference
-                    </div>
-                    <div style="font-size: 12px; color: #64748b; line-height: 1.5;">
-                      Flexible month-to-month billing (₦100,000/mo) • Dedicated 1-on-1 industry practitioner • Zero pre-recorded videos • 3 employer-ready portfolio projects.
-                    </div>
-                  </td>
-                </tr>
-              </table>
-
-              <!-- Conversational Direct Reply Prompt (Proven to trigger Gmail Primary Inbox categorization) -->
-              <table role="presentation" width="100%" style="background-color: #f8fafc; border-left: 3px solid #3b82f6; border-radius: 6px; margin: 20px 0 0 0; padding: 14px 18px;">
-                <tr>
-                  <td>
-                    <div style="font-size: 13px; color: #475569; line-height: 1.55;">
-                      💬 <strong>Have a question or looking for course advice?</strong><br>
-                      Simply <strong>hit Reply to this email</strong> — {sender_first_name} and our admissions mentors read and reply to every message personally.
+                  <td style="padding-top: 16px;">
+                    {rendered_signature_html}
+                    <div style="margin-top: 14px; padding: 10px 14px; background-color: #f8fafc; border-left: 3px solid #38bdf8; border-radius: 6px; font-size: 12.5px; color: #475569; line-height: 1.5;">
+                      <strong>Prefer email?</strong> Simply <strong>hit Reply</strong> — {sender_first_name} and our admissions team read and answer every message personally.
                     </div>
                   </td>
                 </tr>
@@ -1124,7 +1397,7 @@ def _send_smtp_email_sync(
     # Only attach List-Unsubscribe for bulk marketing blasts.
     # Attaching List-Unsubscribe to 1-to-1 advisor emails triggers Gmail's automated Promotions tab!
     if is_bulk:
-        unsub_url = f"https://tektutors.com.ng/unsubscribe?email={urllib.parse.quote(clean_to)}"
+        unsub_url = _build_unsubscribe_url(clean_to)
         msg["List-Unsubscribe"] = f"<mailto:unsubscribe@{from_domain}?subject=Unsubscribe%20{urllib.parse.quote(clean_to)}>, <{unsub_url}>"
         msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
 
@@ -1179,10 +1452,10 @@ async def _send_resend_email_async(
     is_bulk: bool = False,
     sender_name: Optional[str] = None,
     sender_email: Optional[str] = None,
-    reply_to_email: Optional[str] = None
+    reply_to_email: Optional[str] = None,
+    meta_out: Optional[Dict[str, Any]] = None
 ) -> bool:
-    """Dispatch email via Resend HTTPS API (Port 443) with primary inbox deliverability headers."""
-    import httpx
+    """Dispatch email via Resend HTTPS API (Port 443) with verified domain alignment, 429 retry/backoff & pooled HTTP client."""
     api_key = (os.getenv("RESEND_API_KEY") or settings.RESEND_API_KEY or "").strip().strip('"').strip("'")
     if not api_key:
         raise ValueError("RESEND_API_KEY is not configured.")
@@ -1192,18 +1465,29 @@ async def _send_resend_email_async(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json"
     }
-    from_email = (sender_email or os.getenv("SMTP_FROM_EMAIL") or settings.SMTP_FROM_EMAIL or "onboarding@resend.dev").strip()
-    from_name = (sender_name or os.getenv("SMTP_FROM_NAME") or settings.SMTP_FROM_NAME or "Tara from TekTutors").strip()
-    reply_to = (reply_to_email or from_email).strip()
+    verified_default_email = (os.getenv("SMTP_FROM_EMAIL") or settings.SMTP_FROM_EMAIL or "info@contact.tektutors.com.ng").strip()
+    verified_domain = verified_default_email.split("@")[-1].lower() if "@" in verified_default_email else "contact.tektutors.com.ng"
 
-    if "@gmail.com" in from_email.lower():
-        from_header = f"{from_name} <onboarding@resend.dev>"
-    else:
-        from_header = f"{from_name} <{from_email}>"
+    raw_from_email = (sender_email or verified_default_email or "onboarding@resend.dev").strip()
+    from_name = (sender_name or os.getenv("SMTP_FROM_NAME") or settings.SMTP_FROM_NAME or "Tara from TekTutors").strip()
+    reply_to = (reply_to_email or verified_default_email or raw_from_email).strip()
+
+    # Align sender domain with verified Resend domain so multi-sender personas (e.g. charles@tektutors.com.ng)
+    # automatically use the verified sending subdomain (e.g. charles@contact.tektutors.com.ng) instead of 403ing.
+    from_email = raw_from_email
+    if "@" in raw_from_email:
+        local_part, dom_part = raw_from_email.split("@", 1)
+        dom_lower = dom_part.lower()
+        if dom_lower in ("gmail.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com"):
+            from_email = verified_default_email if ("@" in verified_default_email and not verified_default_email.lower().endswith("@gmail.com")) else "onboarding@resend.dev"
+        elif dom_lower == "tektutors.com.ng" and verified_domain.endswith(".tektutors.com.ng"):
+            from_email = f"{local_part}@{verified_domain}"
+
+    from_header = f"{from_name} <{from_email}>"
 
     clean_to = to_email.strip().lower()
-    from_domain = from_email.split("@")[-1] if "@" in from_email else "tektutors.com.ng"
-    unsub_url = f"https://tektutors.com.ng/unsubscribe?email={urllib.parse.quote(clean_to)}"
+    from_domain = from_email.split("@")[-1] if "@" in from_email else verified_domain
+    unsub_url = _build_unsubscribe_url(clean_to)
 
     req_headers = {
         "X-Entity-Ref-ID": str(uuid.uuid4())
@@ -1221,27 +1505,57 @@ async def _send_resend_email_async(
         "text": text_content,
         "headers": req_headers
     }
-    async with httpx.AsyncClient(timeout=15.0) as client:
+
+    client = _get_email_http_client()
+    resp = None
+    max_attempts = 3
+    for attempt in range(max_attempts):
         resp = await client.post(url, headers=headers, json=payload)
-        if resp.status_code in (200, 201):
-            logger.info(f"Resend HTTPS dispatch succeeded to {clean_to}")
-            return True
-        elif resp.status_code == 403 and ("domain" in resp.text.lower() and "verify" in resp.text.lower()):
-            if "not verified" in resp.text.lower():
-                err_msg = (
-                    f"Resend Domain Verification Required: The sender domain '{from_email}' is not verified yet on Resend. "
-                    "Please add and verify your domain at https://resend.com/domains (add the DNS records in your domain manager). "
-                    "To test immediately before DNS verification, set SMTP_FROM_EMAIL=onboarding@resend.dev to send to your account email."
-                )
-            else:
-                err_msg = (
-                    "Resend Sandbox Restriction: Testing emails with 'onboarding@resend.dev' can only be sent to your "
-                    "registered Resend account email. To send to student/lead emails, verify your domain at https://resend.com/domains."
-                )
-            logger.error(err_msg)
-            raise RuntimeError(err_msg)
+
+        # Handle Resend rate limit (HTTP 429) with exponential backoff
+        if resp.status_code == 429 and attempt < max_attempts - 1:
+            retry_after_raw = resp.headers.get("Retry-After") or resp.headers.get("retry-after")
+            try:
+                wait_sec = min(float(retry_after_raw), 5.0) if retry_after_raw else (0.8 * (attempt + 1))
+            except (TypeError, ValueError):
+                wait_sec = 0.8 * (attempt + 1)
+            logger.warning(f"Resend rate limit (429) sending to {clean_to}; retrying in {wait_sec:.2f}s (attempt {attempt + 1}/{max_attempts})...")
+            await asyncio.sleep(wait_sec)
+            continue
+
+        # If sender used an unverified custom domain, retry automatically with the verified SMTP_FROM_EMAIL
+        if resp.status_code == 403 and "not verified" in resp.text.lower() and verified_default_email and from_email.lower() != verified_default_email.lower() and not verified_default_email.lower().endswith("@gmail.com"):
+            logger.warning(f"Resend domain for '{from_email}' is not verified; retrying with verified sender '{verified_default_email}'.")
+            payload["from"] = f"{from_name} <{verified_default_email}>"
+            resp = await client.post(url, headers=headers, json=payload)
+        break
+
+    if resp.status_code in (200, 201):
+        provider_id = None
+        try:
+            provider_id = resp.json().get("id")
+        except Exception:
+            provider_id = None
+        if meta_out is not None and provider_id:
+            meta_out["provider_message_id"] = provider_id
+        logger.info(f"Resend HTTPS dispatch succeeded from '{payload['from']}' to {clean_to} (id={provider_id or 'ok'})")
+        return True
+    elif resp.status_code == 403 and ("domain" in resp.text.lower() and "verify" in resp.text.lower()):
+        if "not verified" in resp.text.lower():
+            err_msg = (
+                f"Resend Domain Verification Required: The sender domain '{from_email}' is not verified yet on Resend. "
+                "Please add and verify your domain at https://resend.com/domains (add the DNS records in your domain manager). "
+                "To test immediately before DNS verification, set SMTP_FROM_EMAIL=onboarding@resend.dev to send to your account email."
+            )
         else:
-            raise RuntimeError(f"Resend API error {resp.status_code}: {resp.text}")
+            err_msg = (
+                "Resend Sandbox Restriction: Testing emails with 'onboarding@resend.dev' can only be sent to your "
+                "registered Resend account email. To send to student/lead emails, verify your domain at https://resend.com/domains."
+            )
+        logger.error(err_msg)
+        raise RuntimeError(err_msg)
+    else:
+        raise RuntimeError(f"Resend API error {resp.status_code}: {resp.text}")
 
 
 async def _send_brevo_email_async(
@@ -1265,7 +1579,7 @@ async def _send_brevo_email_async(
     from_name = (sender_name or settings.SMTP_FROM_NAME or "Tara from TekTutors").strip()
     reply_to = (reply_to_email or from_email).strip()
     from_domain = from_email.split("@")[-1] if "@" in from_email else "tektutors.com.ng"
-    unsub_url = f"https://tektutors.com.ng/unsubscribe?email={urllib.parse.quote(clean_to)}"
+    unsub_url = _build_unsubscribe_url(clean_to)
 
     payload = {
         "sender": {"name": from_name, "email": from_email},
@@ -1503,7 +1817,7 @@ async def send_email_async(
     recipient_email: Optional[str] = None,
     recipient_name: Optional[str] = None,
     tara_chat_url: Optional[str] = None,
-    layout_style: str = "conversational",
+    layout_style: str = "branded",
     force_smtp: bool = False,
     sender_id: Optional[Union[int, str]] = None,
     sender_name: Optional[str] = None,
@@ -1521,6 +1835,9 @@ async def send_email_async(
     target_name = to_name or recipient_name or "Student"
     clean_email = target_email.strip().lower()
     clean_name = target_name.strip() if target_name else "Student"
+    # Fix ALL CAPS names imported from Google Forms (e.g. "OGUAMANAM EMMANUEL JAY" -> "Oguamanam Emmanuel Jay")
+    if clean_name.isupper() and len(clean_name) > 2:
+        clean_name = clean_name.title()
     
     # 1. Resolve sender persona
     active_sender = sender_profile
@@ -1536,6 +1853,9 @@ async def send_email_async(
     s_name = active_sender.get("name") or "Tara Owolabi"
     s_email = active_sender.get("email") or "tektutorsng@gmail.com"
     s_reply = active_sender.get("reply_to") or s_email
+    # Route replies to a mailbox with active MX records (tektutors.com.ng Zoho Mail) instead of the send-only subdomain
+    if s_reply.lower().endswith("@contact.tektutors.com.ng"):
+        s_reply = "info@tektutors.com.ng"
     s_title = active_sender.get("role_title") or "Admissions Advisor"
     s_phone = active_sender.get("phone_or_whatsapp") or "+234 911 212 0531"
     s_signature = active_sender.get("signature_markdown")
@@ -1573,7 +1893,7 @@ async def send_email_async(
     )
     
     # 3. Render dual-counterpart HTML & authentic plain-text templates for inbox reputation
-    is_bulk_campaign = (campaign_type in ("bulk_broadcast", "mass_blast"))
+    is_bulk_campaign = (campaign_type in ("bulk_broadcast", "mass_blast", "marketing", "promotional", "month_long_nurture", "daily_drip_nurture", "custom_drip_nurture"))
 
     html_content = render_branded_email_html(
         subject=personalized_subject,
@@ -1620,6 +1940,52 @@ async def send_email_async(
     status = "sent"
     error_message = None
     simulated_dispatch = False
+    dispatch_meta: Dict[str, Any] = {}
+
+    # 3b. Suppression Check (Unsubscribed / Bounced / Spam Complaint)
+    suppressed_reason = await is_email_suppressed(clean_email)
+    if suppressed_reason:
+        status = "cancelled"
+        error_message = f"Recipient suppressed ({suppressed_reason}); dispatch skipped to protect domain reputation."
+        logger.info(f"Skipped email to suppressed address '{clean_email}' (reason={suppressed_reason})")
+        log_id = None
+        try:
+            async with AsyncSessionLocal() as db:
+                log_entry = EmailLog(
+                    lead_id=lead_id,
+                    sender_id=s_id,
+                    sender_name=s_name,
+                    sender_email=s_email,
+                    recipient_email=clean_email,
+                    recipient_name=clean_name,
+                    campaign_type=campaign_type,
+                    subject=personalized_subject,
+                    body_html=html_content,
+                    status=status,
+                    error_message=error_message,
+                    sent_at=datetime.datetime.now()
+                )
+                db.add(log_entry)
+                await db.commit()
+                log_id = log_entry.id
+        except Exception as err:
+            logger.error(f"Error logging suppressed email skip: {err}")
+        return {
+            "status": status,
+            "log_id": log_id,
+            "sender_id": s_id,
+            "sender_name": s_name,
+            "sender_email": s_email,
+            "recipient_email": clean_email,
+            "recipient_name": clean_name,
+            "subject": personalized_subject,
+            "campaign_type": campaign_type,
+            "is_simulated": False,
+            "suppressed": True,
+            "suppression_reason": suppressed_reason,
+            "deliverability": deliverability_telemetry,
+            "error_message": error_message
+        }
 
     # 4. Multi-tier Dispatch Engine:
     active_resend_key = (os.getenv("RESEND_API_KEY") or settings.RESEND_API_KEY or "").strip()
@@ -1647,7 +2013,8 @@ async def send_email_async(
             try:
                 accepted = await _send_resend_email_async(
                     clean_email, personalized_subject, html_content, plain_text_content,
-                    is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply
+                    is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply,
+                    meta_out=dispatch_meta
                 )
                 _require_transport_acceptance(accepted, "Resend")
             except Exception as resend_err:
@@ -1691,7 +2058,7 @@ async def send_email_async(
         except Exception as smtp_err:
             status = "failed"
             error_message = str(smtp_err)
-    elif (force_smtp or is_gmail_recipient) and smtp_configured:
+    elif force_smtp and smtp_configured:
         try:
             accepted = await asyncio.to_thread(
                 _send_smtp_email_sync,
@@ -1711,13 +2078,13 @@ async def send_email_async(
                 smtp_use_tls=s_smtp_tls
             )
             _require_transport_acceptance(accepted, "SMTP")
-            logger.info(f"Successfully sent live Primary Inbox Gmail SMTP email from '{s_name}' <{s_email}> to {clean_email}")
+            logger.info(f"Successfully sent forced SMTP email from '{s_name}' <{s_email}> to {clean_email}")
         except Exception as smtp_err:
             err_str = str(smtp_err)
-            logger.warning(f"Primary Gmail SMTP dispatch from '{s_name}' failed ({err_str}). Falling back to Resend HTTPS API...")
+            logger.warning(f"Forced SMTP dispatch from '{s_name}' failed ({err_str}). Falling back to Resend HTTPS API...")
             if active_resend_key:
                 try:
-                    accepted = await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
+                    accepted = await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply, meta_out=dispatch_meta)
                     _require_transport_acceptance(accepted, "Resend")
                     logger.info(f"Successfully delivered via Resend fallback to {clean_email}")
                 except Exception as resend_err:
@@ -1726,11 +2093,13 @@ async def send_email_async(
             else:
                 status = "failed"
                 error_message = err_str
-    elif is_custom_domain and active_resend_key:
+    elif active_resend_key:
+        # Prefer Resend HTTPS API (Port 443) first so emails work reliably on Railway/cloud hosts
+        # (where SMTP ports 465/587 are blocked) AND locally with verified SPF/DKIM/DMARC domain alignment.
         try:
-            accepted = await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
+            accepted = await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply, meta_out=dispatch_meta)
             _require_transport_acceptance(accepted, "Resend")
-            logger.info(f"Successfully sent verified custom domain email via Resend HTTPS API from '{s_name}' to {clean_email}")
+            logger.info(f"Successfully sent live email via Resend HTTPS API from '{s_name}' to {clean_email}")
         except Exception as resend_err:
             logger.warning(f"Resend dispatch failed ({resend_err}). Attempting fallback to SMTP...")
             if smtp_configured:
@@ -1782,28 +2151,8 @@ async def send_email_async(
             _require_transport_acceptance(accepted, "SMTP")
             logger.info(f"Successfully sent live Primary Inbox SMTP email from '{s_name}' to {clean_email}")
         except Exception as smtp_err:
-            err_str = str(smtp_err)
-            logger.warning(f"SMTP dispatch failed ({err_str}). Attempting Resend HTTPS fallback...")
-            if active_resend_key:
-                try:
-                    accepted = await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
-                    _require_transport_acceptance(accepted, "Resend")
-                    logger.info(f"Successfully delivered via Resend fallback to {clean_email}")
-                except Exception as resend_err:
-                    status = "failed"
-                    error_message = f"SMTP error: {err_str} | Resend fallback error: {resend_err}"
-            else:
-                status = "failed"
-                error_message = err_str
-    elif active_resend_key:
-        try:
-            accepted = await _send_resend_email_async(clean_email, personalized_subject, html_content, plain_text_content, is_bulk_campaign, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
-            _require_transport_acceptance(accepted, "Resend")
-            logger.info(f"Successfully sent live email via Resend HTTPS API to {clean_email}")
-        except Exception as e:
-            logger.error(f"Resend API error delivering to {clean_email}: {e}")
             status = "failed"
-            error_message = str(e)
+            error_message = str(smtp_err)
     elif active_brevo_key:
         try:
             accepted = await _send_brevo_email_async(clean_email, personalized_subject, html_content, plain_text_content, sender_name=s_name, sender_email=s_email, reply_to_email=s_reply)
@@ -1837,6 +2186,7 @@ async def send_email_async(
                 campaign_type=campaign_type,
                 subject=personalized_subject,
                 body_html=html_content,
+                provider_message_id=dispatch_meta.get("provider_message_id"),
                 status=status,
                 error_message=error_message,
                 sent_at=datetime.datetime.now()
@@ -1866,6 +2216,7 @@ async def send_email_async(
         "recipient_name": clean_name,
         "subject": personalized_subject,
         "campaign_type": campaign_type,
+        "provider_message_id": dispatch_meta.get("provider_message_id"),
         "is_simulated": simulated_dispatch,
         "deliverability": deliverability_telemetry,
         "error_message": error_message
@@ -2878,8 +3229,15 @@ def parse_campaign_csv_data(csv_text_or_bytes: Any, filename: Optional[str] = No
 async def process_due_scheduled_emails() -> List[Dict[str, Any]]:
     """
     Periodic job worker: fetch and dispatch all pending emails whose scheduled_for <= now.
+    Safeguards:
+    - Cancels items for suppressed (unsubscribed / bounced / complained) or already-enrolled recipients.
+    - Enforces a strict DRIP_MIN_COOLDOWN_HOURS (20h) per-recipient cooldown so server downtime never
+      triggers an overdue multi-email spam burst; extra overdue steps are staggered forward +24h each.
+    - Paces live dispatches safely under Resend's 2 req/sec rate limit.
     """
+    import sys
     now = datetime.datetime.now()
+    cooldown_cutoff = now - datetime.timedelta(hours=DRIP_MIN_COOLDOWN_HOURS)
     due_records = []
 
     async with AsyncSessionLocal() as db:
@@ -2895,9 +3253,27 @@ async def process_due_scheduled_emails() -> List[Dict[str, Any]]:
 
     logger.info(f"Processing {len(due_records)} due scheduled email(s)...")
     results = []
+    # Track per-recipient deferrals in this batch so multiple overdue items stagger cleanly (+24h, +48h, ...)
+    recipient_batch_sent: Dict[str, int] = {}
+    is_test_mode = bool(os.getenv("APP_ENV") == "testing" or os.getenv("PYTEST_CURRENT_TEST") or "pytest" in sys.modules)
+    live_dispatches_in_batch = 0
 
     for item in due_records:
-        # Check if parent lead enrolled in the meantime; if so, cancel drip
+        clean_recip = (item.recipient_email or "").strip().lower()
+
+        # 1. Check permanent suppression list (unsubscribed / bounced / complained)
+        suppressed_reason = await is_email_suppressed(clean_recip)
+        if suppressed_reason:
+            async with AsyncSessionLocal() as db:
+                rec = (await db.execute(select(ScheduledEmail).where(ScheduledEmail.id == item.id))).scalar_one_or_none()
+                if rec:
+                    rec.status = "cancelled"
+                    rec.error_message = f"Suppressed ({suppressed_reason})"
+                    await db.commit()
+            results.append({"id": item.id, "recipient_email": clean_recip, "status": "cancelled", "reason": suppressed_reason})
+            continue
+
+        # 2. Check if parent lead enrolled in the meantime; if so, cancel drip
         should_skip = False
         if item.lead_id:
             async with AsyncSessionLocal() as db:
@@ -2914,8 +3290,50 @@ async def process_due_scheduled_emails() -> List[Dict[str, Any]]:
                     rec.status = "cancelled"
                     rec.error_message = "Lead already enrolled; remaining drip cancelled."
                     await db.commit()
-            results.append({"id": item.id, "status": "cancelled", "reason": "already_enrolled"})
+            results.append({"id": item.id, "recipient_email": clean_recip, "status": "cancelled", "reason": "already_enrolled"})
             continue
+
+        # 3. Anti-Burst Cooldown Guard (prevent sending multiple overdue drip steps back-to-back)
+        needs_cooldown_shift = False
+        shift_days = 1
+        if clean_recip in recipient_batch_sent:
+            needs_cooldown_shift = True
+            shift_days = recipient_batch_sent[clean_recip]
+            recipient_batch_sent[clean_recip] += 1
+        else:
+            # Check EmailLog for any email already delivered/sent to this recipient within the last DRIP_MIN_COOLDOWN_HOURS
+            async with AsyncSessionLocal() as db:
+                recent_stmt = select(EmailLog).where(
+                    EmailLog.recipient_email == clean_recip,
+                    EmailLog.status.in_(["sent", "delivered", "opened", "clicked"]),
+                    EmailLog.sent_at >= cooldown_cutoff
+                ).order_by(EmailLog.sent_at.desc()).limit(1)
+                recent_log = (await db.execute(recent_stmt)).scalar_one_or_none()
+                if recent_log:
+                    needs_cooldown_shift = True
+                    recipient_batch_sent[clean_recip] = 2  # next overdue item in same batch gets +48h
+
+        if needs_cooldown_shift:
+            new_time = now + datetime.timedelta(hours=24 * shift_days)
+            async with AsyncSessionLocal() as db:
+                rec = (await db.execute(select(ScheduledEmail).where(ScheduledEmail.id == item.id))).scalar_one_or_none()
+                if rec:
+                    rec.scheduled_for = new_time
+                    await db.commit()
+            logger.info(f"Cooldown guard deferred scheduled email #{item.id} for {clean_recip} to {new_time.isoformat()} (+{shift_days}d)")
+            results.append({
+                "id": item.id,
+                "recipient_email": clean_recip,
+                "subject": item.subject,
+                "status": "rescheduled",
+                "reason": f"cooldown_{DRIP_MIN_COOLDOWN_HOURS}h",
+                "scheduled_for": new_time.isoformat()
+            })
+            continue
+
+        # Pace live sends safely under Resend's 2 req/sec rate limit
+        if live_dispatches_in_batch > 0 and not is_test_mode and not clean_recip.endswith("@example.com"):
+            await asyncio.sleep(0.55)
 
         # Send email via core engine with multi-sender attribution
         send_res = await send_email_async(
@@ -2934,6 +3352,10 @@ async def process_due_scheduled_emails() -> List[Dict[str, Any]]:
         )
 
         new_status = send_res.get("status", "failed")
+        if new_status in ("sent", "delivered"):
+            recipient_batch_sent[clean_recip] = 1
+            live_dispatches_in_batch += 1
+
         async with AsyncSessionLocal() as db:
             rec_stmt = select(ScheduledEmail).where(ScheduledEmail.id == item.id)
             rec = (await db.execute(rec_stmt)).scalar_one_or_none()

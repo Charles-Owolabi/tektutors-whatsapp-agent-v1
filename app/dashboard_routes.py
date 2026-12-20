@@ -7,6 +7,10 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import select, desc, delete, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import os
+import sys
+import html as html_lib
+import asyncio
 import re
 import datetime
 import urllib.parse
@@ -14,7 +18,7 @@ from app.database import get_db
 from app.models import (
     Conversation, Message, Lead, Course, FAQ, Appointment,
     SystemConfig, CostTelemetry, EmailLog, ScheduledEmail,
-    WhatsAppLog, ScheduledWhatsAppMessage, EmailSender, SmsLog
+    WhatsAppLog, ScheduledWhatsAppMessage, EmailSender, SmsLog, EmailSuppression
 )
 from pydantic import BaseModel
 class SupportChatRequest(BaseModel):
@@ -47,7 +51,8 @@ from app.email_service import (
     PREBUILT_EMAIL_TEMPLATES, send_email_async, render_branded_email_html,
     get_email_branding_cache, update_email_branding_cache, sync_email_branding_from_db,
     parse_campaign_csv_data, enroll_lead_in_daily_drip_sequence, DAILY_DRIP_SEQUENCE,
-    get_nurture_sequence_for_duration, analyze_email_deliverability, resolve_sender_identity
+    get_nurture_sequence_for_duration, analyze_email_deliverability, resolve_sender_identity,
+    add_email_suppression, handle_resend_webhook_event
 )
 
 logger = logging.getLogger(__name__)
@@ -1826,7 +1831,7 @@ async def preview_email_html(payload: dict = Body(...)):
 @router.post("/api/emails/send-single")
 async def send_single_email(payload: SingleEmailSendRequest, db: AsyncSession = Depends(get_db)):
     """Send a direct personalized email to a specific student/lead."""
-    course_name = "Data Analytics & BI Accelerator"
+    course_name = payload.course_name or "Data Analytics & BI Accelerator"
     recipient_name = payload.recipient_name or "Student"
 
     # If lead_id provided, look up lead for more personalization context
@@ -2021,12 +2026,19 @@ async def send_broadcast_email(payload: BroadcastEmailSendRequest, db: AsyncSess
 
     success_count = 0
     failed_count = 0
+    skipped_count = 0
     dispatch_results = []
+    is_test_mode = bool(os.getenv("APP_ENV") == "testing" or os.getenv("PYTEST_CURRENT_TEST") or "pytest" in sys.modules)
+    live_sent_in_loop = 0
 
     for item in leads_to_send:
         lead_course = item["course_interest"]
         lead_name = item["name"]
         lead_email = item["email"]
+
+        # Pace live sends safely under Resend's 2 req/sec rate limit
+        if live_sent_in_loop > 0 and not is_test_mode and not lead_email.endswith("@example.com"):
+            await asyncio.sleep(0.55)
 
         res_item = await send_email_async(
             recipient_email=lead_email,
@@ -2043,6 +2055,9 @@ async def send_broadcast_email(payload: BroadcastEmailSendRequest, db: AsyncSess
 
         if res_item.get("status") in ("sent", "delivered"):
             success_count += 1
+            live_sent_in_loop += 1
+        elif res_item.get("suppressed"):
+            skipped_count += 1
         else:
             failed_count += 1
 
@@ -2050,16 +2065,25 @@ async def send_broadcast_email(payload: BroadcastEmailSendRequest, db: AsyncSess
             "lead_id": item.get("id"),
             "email": lead_email,
             "name": lead_name,
-            "status": res_item.get("status")
+            "status": res_item.get("status"),
+            "error": res_item.get("error_message")
         })
 
+    first_error = next((r.get("error") for r in dispatch_results if r.get("error") and r.get("status") == "failed"), None)
     return {
         "success": failed_count == 0,
         "status": "success" if failed_count == 0 else ("partial" if success_count else "failed"),
         "dispatched_count": len(leads_to_send),
         "success_count": success_count,
         "failed_count": failed_count,
-        "message": f"Broadcast campaign completed: {success_count} sent successfully, {failed_count} failed.",
+        "skipped_count": skipped_count,
+        "first_error": first_error,
+        "message": (
+            f"Broadcast campaign completed: {success_count} sent successfully"
+            + (f", {skipped_count} suppressed/skipped" if skipped_count else "")
+            + f", {failed_count} failed."
+            + (f" ({first_error})" if first_error else "")
+        ),
         "results": dispatch_results
     }
 
@@ -2173,6 +2197,8 @@ async def execute_csv_campaign(
         cta_text = payload.cta_text or "Register Online"
         cta_url = payload.cta_url or "https://tektutors.com.ng/registration"
         campaign_type = payload.campaign_type or "marketing"
+        is_test_mode = bool(os.getenv("APP_ENV") == "testing" or os.getenv("PYTEST_CURRENT_TEST") or "pytest" in sys.modules)
+        live_sent_in_loop = 0
 
         for item in recipients:
             e = item.get("email", "").strip().lower()
@@ -2206,6 +2232,10 @@ async def execute_csv_campaign(
                     await db.refresh(new_l)
                     lead_id = new_l.id
 
+            # Pace live sends safely under Resend's 2 req/sec rate limit
+            if live_sent_in_loop > 0 and not is_test_mode and not e.endswith("@example.com"):
+                await asyncio.sleep(0.55)
+
             send_res = await send_email_async(
                 recipient_email=e,
                 recipient_name=n,
@@ -2222,6 +2252,9 @@ async def execute_csv_campaign(
             status = send_res.get("status", "failed")
             if status in ("sent", "delivered"):
                 results["success_count"] += 1
+                live_sent_in_loop += 1
+            elif send_res.get("suppressed"):
+                results["skipped_count"] = results.get("skipped_count", 0) + 1
             else:
                 results["failed_count"] += 1
 
@@ -3584,6 +3617,119 @@ async def get_sms_logs(db: AsyncSession = Depends(get_db)):
         }
         for idx, log in enumerate(reversed(SMS_DISPATCH_LOG))
     ]
+
+
+# =========================================================================
+# Email Compliance: Unsubscribe (GET + RFC 8058 One-Click POST) & Resend Webhook
+# =========================================================================
+
+@router.get("/unsubscribe", response_class=HTMLResponse)
+async def unsubscribe_email_get(email: Optional[str] = None):
+    """Branded 1-click unsubscribe confirmation page for CAN-SPAM / Gmail bulk compliance."""
+    clean_email = (email or "").strip().lower()
+    if clean_email and "@" in clean_email:
+        await add_email_suppression(clean_email, reason="unsubscribed", source="unsubscribe_link")
+        safe_email = html_lib.escape(clean_email)
+        heading = "You've Been Unsubscribed"
+        body_msg = (
+            f"<strong>{safe_email}</strong> has been permanently removed from TekTutors Academy "
+            "promotional and nurture emails. All pending follow-ups have been cancelled."
+        )
+    else:
+        heading = "Unsubscribe Preferences"
+        body_msg = (
+            "Please click the unsubscribe link directly from your TekTutors email, or reply "
+            "to any email with <strong>UNSUBSCRIBE</strong> and we will remove your address immediately."
+        )
+
+    page_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{heading} — TekTutors Academy</title>
+</head>
+<body style="margin:0;padding:40px 16px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
+  <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;border:1px solid #e2e8f0;box-shadow:0 12px 30px rgba(15,23,42,0.08);overflow:hidden;">
+    <div style="height:5px;background:linear-gradient(90deg,#eb6711,#f97316,#10b981);"></div>
+    <div style="padding:36px 32px;text-align:center;">
+      <div style="width:52px;height:52px;margin:0 auto 18px;border-radius:14px;background:#0f172a;color:#ffffff;font-weight:800;font-size:20px;line-height:52px;">TT</div>
+      <h1 style="margin:0 0 12px;font-size:22px;font-weight:800;color:#0f172a;">{heading}</h1>
+      <p style="margin:0 0 24px;font-size:15px;line-height:1.65;color:#475569;">{body_msg}</p>
+      <a href="https://tektutors.com.ng" style="display:inline-block;padding:12px 24px;background:#0f172a;color:#ffffff;text-decoration:none;border-radius:10px;font-size:14px;font-weight:600;">Visit TekTutors Academy</a>
+    </div>
+  </div>
+</body>
+</html>"""
+    return HTMLResponse(content=page_html, status_code=200)
+
+
+@router.post("/unsubscribe")
+async def unsubscribe_email_post(request: Request, email: Optional[str] = None):
+    """RFC 8058 One-Click List-Unsubscribe POST endpoint used by Gmail and Yahoo Mail."""
+    target_email = (email or "").strip().lower()
+    if not target_email:
+        try:
+            content_type = (request.headers.get("content-type") or "").lower()
+            if "application/json" in content_type:
+                body = await request.json()
+                target_email = (body.get("email") or "").strip().lower()
+            else:
+                form_data = await request.form()
+                target_email = (form_data.get("email") or "").strip().lower()
+        except Exception:
+            pass
+
+    if not target_email or "@" not in target_email:
+        raise HTTPException(status_code=400, detail="Valid email address is required to unsubscribe.")
+
+    res = await add_email_suppression(target_email, reason="unsubscribed", source="rfc8058_one_click")
+    return {
+        "success": True,
+        "status": "unsubscribed",
+        "email": target_email,
+        "cancelled_scheduled": res.get("cancelled_scheduled", 0)
+    }
+
+
+@router.post("/api/webhooks/resend")
+async def resend_delivery_webhook(request: Request):
+    """
+    Receive Resend delivery telemetry webhooks (email.delivered, email.bounced,
+    email.complained, email.opened, email.clicked) and auto-suppress bounces/complaints.
+    """
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON webhook payload.")
+
+    if not isinstance(payload, dict) or not payload.get("type"):
+        raise HTTPException(status_code=400, detail="Missing Resend event type.")
+
+    result = await handle_resend_webhook_event(payload)
+    return {"success": True, **result}
+
+
+@router.get("/api/emails/suppressions")
+async def list_email_suppressions(limit: int = 200, db: AsyncSession = Depends(get_db)):
+    """List permanently suppressed email addresses (unsubscribed, bounced, complained)."""
+    stmt = select(EmailSuppression).order_by(desc(EmailSuppression.created_at)).limit(min(limit, 500))
+    res = await db.execute(stmt)
+    rows = res.scalars().all()
+    return {
+        "total": len(rows),
+        "suppressions": [
+            {
+                "id": r.id,
+                "email": r.email,
+                "reason": r.reason,
+                "source": r.source,
+                "created_at": r.created_at.strftime("%Y-%m-%d %H:%M:%S") if r.created_at else ""
+            }
+            for r in rows
+        ]
+    }
+
 
 
 

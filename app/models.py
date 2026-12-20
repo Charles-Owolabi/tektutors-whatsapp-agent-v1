@@ -162,9 +162,19 @@ class EmailLog(Base):
     campaign_type: Mapped[str] = mapped_column(String(50), default="follow_up")  # follow_up, marketing, promotional, direct
     subject: Mapped[str] = mapped_column(String(255), nullable=False)
     body_html: Mapped[str] = mapped_column(Text, nullable=False)
-    status: Mapped[str] = mapped_column(String(30), default="sent")  # sent, delivered, failed
+    status: Mapped[str] = mapped_column(String(30), default="sent", index=True)  # sent, delivered, failed, bounced, complained, opened, clicked
+    provider_message_id: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, index=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    sent_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=func.now())
+    sent_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=func.now(), index=True)
+
+class EmailSuppression(Base):
+    __tablename__ = "email_suppressions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True, autoincrement=True)
+    email: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
+    reason: Mapped[str] = mapped_column(String(50), default="unsubscribed")  # unsubscribed, bounced, complained
+    source: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=func.now())
 
 class ScheduledEmail(Base):
     __tablename__ = "scheduled_emails"

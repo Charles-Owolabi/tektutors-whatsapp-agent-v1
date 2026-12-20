@@ -262,6 +262,7 @@
                                     </label>
                                 </div>
                                 <a id="btn-call-current-prospect" href="#" class="btn btn-secondary" style="font-size: 0.72rem; padding: 0.35rem 0.6rem; border-color: rgba(16,185,129,0.45); background: rgba(16,185,129,0.12); color: #34d399; text-decoration: none; display: inline-flex; align-items: center; gap: 0.35rem;" title="Call this prospect directly via phone dialer"><i class="fa-solid fa-phone-volume"></i> Call Prospect</a>
+                                <a id="btn-whatsapp-call-current-prospect" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="font-size: 0.72rem; padding: 0.35rem 0.6rem; border-color: rgba(37,211,102,0.5); background: rgba(37,211,102,0.14); color: #25D366; text-decoration: none; display: inline-flex; align-items: center; gap: 0.35rem;" title="Open in WhatsApp App to place a WhatsApp Voice or Video Call"><i class="fa-brands fa-whatsapp"></i> WhatsApp Call</a>
                                 <button class="btn btn-secondary" style="font-size: 0.72rem; padding: 0.35rem 0.6rem; border-color: rgba(37,211,102,0.4); color: #25D366;" onclick="trigger3StepWhatsAppForCurrentLead()" title="Intelligently craft and send 3-step WhatsApp sequence to this user"><i class="fa-brands fa-whatsapp"></i> Send 3 AI Messages</button>
                                 <button class="btn btn-secondary" style="font-size: 0.75rem; padding: 0.35rem 0.6rem;" onclick="toggleCustomer360Drawer()"><i class="fa-solid fa-id-badge"></i> Dossier</button>
                                 <button class="btn btn-secondary" id="btn-toggle-chat-expand" style="font-size: 0.75rem; padding: 0.35rem 0.6rem; border-color: rgba(56,189,248,0.4); color: #38bdf8;" onclick="toggleHandoffExpand(event)" title="Toggle Expanded Chatting Space (Full Width &amp; Height Focus Mode)"><i class="fa-solid fa-up-right-and-down-left-from-center" id="chat-expand-icon"></i> <span id="chat-expand-label">Expand</span></button>
@@ -3662,10 +3663,17 @@ async function handleCopilotSubmit(event, mode = 'floating') {
         });
 
         const data = await response.json();
+        if (!response.ok) {
+            throw new Error(data.detail || `AI Support request failed (${response.status}).`);
+        }
+        if (typeof data.reply !== 'string' || !data.reply.trim()) {
+            throw new Error('AI Support returned an empty response.');
+        }
+
         const loadingEl = document.getElementById(loadingId);
         if (loadingEl) loadingEl.remove();
 
-        const replyRaw = data.reply || 'No response returned.';
+        const replyRaw = data.reply;
         const formattedReply = formatMarkdownForDisplay(replyRaw);
 
         const botMsgHtml = `
@@ -3684,12 +3692,19 @@ async function handleCopilotSubmit(event, mode = 'floating') {
     } catch (err) {
         const loadingEl = document.getElementById(loadingId);
         if (loadingEl) loadingEl.remove();
+        const safeError = String(err.message || 'Unknown error').replace(/[&<>"']/g, character => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;'
+        })[character]);
 
         const errorHtml = `
             <div class="copilot-msg copilot-msg-bot">
                 <div class="copilot-msg-avatar text-danger"><i class="fa-solid fa-triangle-exclamation"></i></div>
                 <div class="copilot-msg-bubble border border-danger">
-                    <p class="text-danger mb-0 text-sm">Failed to connect to AI Support: ${err.message}</p>
+                    <p class="text-danger mb-0 text-sm">AI Support error: ${safeError}</p>
                 </div>
             </div>
         `;
