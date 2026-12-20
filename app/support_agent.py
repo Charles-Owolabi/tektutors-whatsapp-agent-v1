@@ -1,4 +1,4 @@
-import os
+import asyncio
 import re
 import json
 import logging
@@ -8,6 +8,7 @@ from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 
 from app.config import settings
+from app.agent import SUPPORTED_GROQ_MODELS
 from app.whatsapp import whatsapp_client
 
 logger = logging.getLogger(__name__)
@@ -49,8 +50,6 @@ You specialize in:
 
 def get_system_diagnostics() -> Dict[str, Any]:
     """Gather real-time operational status of core services."""
-    wa_token = bool(settings.WHATSAPP_TOKEN)
-    wa_phone_id = bool(settings.WHATSAPP_PHONE_NUMBER_ID)
     groq_key = bool(settings.GROQ_API_KEY)
     resend_key = bool(getattr(settings, "RESEND_API_KEY", None))
     smtp_configured = bool(
@@ -61,14 +60,12 @@ def get_system_diagnostics() -> Dict[str, Any]:
     brevo_key = bool(getattr(settings, "BREVO_API_KEY", None))
 
     is_live_wa = whatsapp_client.is_configured()
-    token_preview = settings.WHATSAPP_TOKEN[:10] + "..." if settings.WHATSAPP_TOKEN else "Not Set"
-
     return {
         "timestamp": datetime.now().isoformat(),
         "whatsapp": {
             "status": "configured" if is_live_wa else "mock_mode",
             "phone_number_id": settings.WHATSAPP_PHONE_NUMBER_ID or "Not Set",
-            "token_preview": token_preview,
+            "token_configured": bool(settings.WHATSAPP_TOKEN),
             "is_live": is_live_wa,
         },
         "groq_ai": {
@@ -111,17 +108,35 @@ async def generate_support_reply(query: str, chat_history: Optional[List[Dict[st
 
     messages.append(HumanMessage(content=query))
 
-    try:
-        llm = ChatGroq(
-            api_key=settings.GROQ_API_KEY,
-            model_name=settings.GROQ_MODEL or "llama-3.3-70b-versatile",
-            temperature=0.3,
-            max_tokens=1024,
-        )
-        response = await llm.ainvoke(messages)
-        reply_text = response.content
-    except Exception as e:
-        logger.error(f"Error invoking Groq LLM for AI Support: {e}")
+    reply_text = None
+    groq_key = (settings.GROQ_API_KEY or "").strip()
+    if groq_key:
+        candidate_models = list(dict.fromkeys(
+            [settings.GROQ_MODEL, *SUPPORTED_GROQ_MODELS]
+        ))[:3]
+        for model_name in candidate_models:
+            if not model_name:
+                continue
+            try:
+                llm = ChatGroq(
+                    api_key=groq_key,
+                    model=model_name,
+                    temperature=0.3,
+                    max_tokens=1024,
+                    max_retries=0,
+                    request_timeout=15.0,
+                )
+                response = await asyncio.wait_for(llm.ainvoke(messages), timeout=18.0)
+                if not isinstance(response.content, str) or not response.content.strip():
+                    raise ValueError(f"Groq model {model_name} returned an empty response.")
+                reply_text = response.content.strip()
+                diagnostics["groq_ai"]["runtime_status"] = "available"
+                break
+            except Exception as e:
+                logger.warning("Groq support request failed for model %s: %s", model_name, e)
+
+    if reply_text is None:
+        diagnostics["groq_ai"]["runtime_status"] = "degraded"
         lower_q = query.lower()
         if any(term in lower_q for term in ["email", "smtp", "resend", "brevo", "inbox"]):
             email_diag = diagnostics["email"]
@@ -134,28 +149,29 @@ async def generate_support_reply(query: str, chat_history: Optional[List[Dict[st
                 "password or app password, and that the sender address is authorized. For Resend or Brevo, verify "
                 "the API key and sender domain. A successful API/SMTP acceptance is not proof of inbox placement."
             )
+        elif any(term in lower_q for term in ["ai support", "copilot", "groq", "model", "not working"]):
+            groq_status = diagnostics["groq_ai"]["status"]
+            reply_text = (
+                "### AI Support diagnostics\n\n"
+                f"Groq key status: {groq_status}. Model configured: {diagnostics['groq_ai']['model']}. "
+                "The AI provider could not answer this request, so I am using the built-in support fallback.\n\n"
+                "Check the server logs for the Groq request error, confirm the deployed GROQ_API_KEY is valid, "
+                "and verify that the configured model is available to that key. The support panel should still "
+                "return this fallback response while the provider is unavailable."
+            )
         elif any(term in lower_q for term in ["campaign", "recipien", "whatsapp", "not recieved", "not received", "only 1", "failed"]):
             reply_text = (
                 "### 🩺 Diagnostics: Why Some Recipients Did Not Receive the WhatsApp Campaign\n\n"
-                "Even though the app recorded all recipients, WhatsApp only delivered to 1 due to **Meta WhatsApp Cloud API restrictions**:\n\n"
-                "1. **The 24-Hour Customer Care Window (Most Common)**:\n"
-                "   * Meta strictly blocks free-form text or button messages to numbers that have **not messaged your WhatsApp bot within the last 24 hours**.\n"
-                "   * Only recipients who recently chatted with your bot will receive standard campaign broadcasts. The others are rejected with Meta error `131047`.\n"
-                "   * **Solution:** Have those recipients message your WhatsApp bot first to open the 24-hour window, or use a pre-approved Meta Template Message for cold outreach.\n\n"
-                "2. **Meta Developer Sandbox Mode (Test Numbers)**:\n"
-                "   * If your WhatsApp app is in **Development Mode**, Meta only delivers to up to 5 verified numbers listed in your Meta Developer Console (*WhatsApp > API Setup > To*).\n"
-                "   * **Solution:** Add and verify the remaining phone numbers in your Meta Developer Dashboard.\n\n"
-                "3. **Phone Number Formatting**:\n"
-                "   * Ensure phone numbers use international format without '+' (e.g., `2348012345678`)."
+                "Meta may reject free-form messages outside the 24-hour customer-care window (131047), numbers "
+                "not allow-listed in development mode (131030), or invalid/unregistered numbers (131026). "
+                "Check each recipient's delivery result in the campaign details. For contacts outside the 24-hour "
+                "window, use an approved Meta message template."
             )
         else:
             reply_text = (
-                f"I am here to assist you with the TekTutors WhatsApp CRM! (Live AI status note: {e}).\n\n"
-                "You can ask me about:\n"
-                "- How to send WhatsApp broadcasts and why deliveries might fail\n"
-                "- How to configure the 24-hour customer window and Meta templates\n"
-                "- Managing leads, automated scoring, and email drip sequences\n"
-                "- System settings, Groq LLM, and Railway deployment"
+                "The Groq AI service is currently unavailable, but the support endpoint is responding in fallback "
+                "mode. Check the server logs, GROQ_API_KEY, network access, and configured model. You can still ask "
+                "about email, WhatsApp delivery, CRM, campaigns, and dashboard features."
             )
 
     return {
