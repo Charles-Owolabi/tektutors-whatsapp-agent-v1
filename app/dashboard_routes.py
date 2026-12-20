@@ -3145,9 +3145,9 @@ async def check_email_deliverability_endpoint(payload: EmailDeliverabilityCheckR
 
 @router.get("/api/support/diagnose")
 async def get_support_diagnostics_endpoint():
-    """Return real-time operational health checks and recent broadcast delivery telemetry."""
-    from app.support_agent import get_system_diagnostics
-    diag = get_system_diagnostics()
+    """Return real-time operational health checks, live DB metrics, and recent broadcast delivery telemetry."""
+    from app.support_agent import get_enriched_system_diagnostics
+    diag = await get_enriched_system_diagnostics()
     diag["last_campaign"] = LAST_CAMPAIGN_SUMMARY or None
     return diag
 

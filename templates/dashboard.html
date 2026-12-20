@@ -9,7 +9,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="icon" type="image/svg+xml" href="/static/images/tektutors-icon.svg">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="/static/css/dashboard.css?v=3.6.0">
+    <link rel="stylesheet" href="/static/css/dashboard.css?v=3.7.0">
     <script>
         (function() {
             try {
@@ -217,6 +217,9 @@
 
                     <button class="btn btn-sm btn-quick" onclick="openDeliveryAuditModal()" id="btn-delivery-telemetry-top" title="View Sent, Delivered &amp; Failed WhatsApp and Email Logs" style="border-color: rgba(56, 189, 248, 0.4); background: rgba(56, 189, 248, 0.12); color: #38bdf8; font-weight: 600;">
                         <i class="fa-solid fa-list-check" style="color: #38bdf8;"></i> Delivery Status
+                    </button>
+                    <button class="btn btn-sm btn-quick" onclick="openFloatingCopilot()" id="btn-ai-support-top" title="Open AI Support &amp; System Troubleshooter" style="border-color: rgba(99, 102, 241, 0.5); background: linear-gradient(135deg, rgba(14,165,233,0.22), rgba(99,102,241,0.25)); color: #e0f2fe; font-weight: 700;">
+                        <i class="fa-solid fa-wand-magic-sparkles" style="color: #38bdf8;"></i> AI Support
                     </button>
                     <button class="btn btn-sm btn-demo-glow" onclick="runInteractiveDemo()" title="Experience full 10-second agent walkthrough">
                         <i class="fa-solid fa-wand-magic-sparkles"></i> ✨ 10s Demo
@@ -3436,69 +3439,90 @@
     <div id="floating-copilot-container">
         <!-- Floating Pill Button Docked to Right Screen Edge with Collapse Handle -->
         <div id="floating-copilot-wrapper" class="floating-copilot-wrapper" onclick="handleCopilotWrapperClick(event)">
-            <button id="floating-copilot-collapse-btn" class="copilot-collapse-handle" onclick="toggleCopilotButtonCollapse(event)" title="Collapse AI Support to right edge">
+            <button type="button" id="floating-copilot-collapse-btn" class="copilot-collapse-handle" onclick="toggleCopilotButtonCollapse(event)" title="Collapse AI Support to right edge">
                 <i class="fa-solid fa-chevron-right" id="copilot-collapse-icon"></i>
             </button>
-            <button id="floating-copilot-btn" class="floating-copilot-btn" onclick="handleCopilotBtnClick(event)" title="Ask AI Support & Troubleshooter">
+            <button type="button" id="floating-copilot-btn" class="floating-copilot-btn" onclick="handleCopilotBtnClick(event)" title="Ask AI Support &amp; System Troubleshooter">
                 <span class="copilot-pulse-ring"></span>
                 <i class="fa-solid fa-wand-magic-sparkles"></i>
                 <span class="btn-text">AI Support</span>
             </button>
         </div>
 
-        <!-- Floating Drawer Window (Completely hidden by default until AI Support button is clicked) -->
-        <div id="floating-copilot-drawer" class="floating-copilot-drawer d-none" style="display: none;">
-            <div class="floating-header d-flex justify-content-between align-items-center p-3 border-bottom" id="floating-copilot-header">
-                <div class="d-flex align-items-center gap-2">
+        <!-- Floating Drawer Window (Hidden by default until AI Support button is clicked) -->
+        <div id="floating-copilot-drawer" class="floating-copilot-drawer d-none" style="display: none;" role="dialog" aria-label="TekTutors AI Support">
+            <div class="floating-header" id="floating-copilot-header">
+                <div class="floating-header-left">
                     <div class="copilot-avatar-sm">
-                        <i class="fa-solid fa-robot text-primary"></i>
+                        <i class="fa-solid fa-robot"></i>
+                        <span class="copilot-online-dot"></span>
                     </div>
-                    <div>
-                        <div class="fw-bold text-sm">AI Support</div>
-                        <div class="text-xs text-muted" id="floating-copilot-subtitle">Troubleshooter &amp; Guide</div>
+                    <div style="min-width: 0;">
+                        <div style="font-weight: 800; font-size: 0.9rem; color: #fff; line-height: 1.2;">TekTutors AI Support</div>
+                        <div style="font-size: 0.72rem; color: #94a3b8; margin-top: 2px;" id="floating-copilot-subtitle">Live Troubleshooter &amp; Platform Guide</div>
                     </div>
                 </div>
-                <div class="d-flex align-items-center gap-1 copilot-window-actions">
-                    <button class="btn-icon-sm" id="btn-copilot-max" onclick="maximizeFloatingCopilot(event)" title="Maximize Troubleshooter">
+                <div class="copilot-window-actions">
+                    <button type="button" class="btn-icon-sm" onclick="askCopilot('Run a full system health check and summarize any issues.')" title="Run Live System Health Check">
+                        <i class="fa-solid fa-stethoscope" style="color: #34d399;"></i>
+                    </button>
+                    <button type="button" class="btn-icon-sm" onclick="clearCopilotChat('floating')" title="Clear Chat History">
+                        <i class="fa-solid fa-trash-can"></i>
+                    </button>
+                    <button type="button" class="btn-icon-sm" id="btn-copilot-max" onclick="maximizeFloatingCopilot(event)" title="Maximize AI Support">
                         <i class="fa-solid fa-expand" id="copilot-max-icon"></i>
                     </button>
-                    <button class="btn-icon-sm btn-copilot-close" id="btn-copilot-close" onclick="closeFloatingCopilot(event)" title="Close Troubleshooter">
+                    <button type="button" class="btn-icon-sm btn-copilot-close" id="btn-copilot-close" onclick="closeFloatingCopilot(event)" title="Close AI Support">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </div>
             </div>
 
-            <!-- Drawer Quick Chips -->
-            <div class="floating-chips p-2 border-bottom d-flex gap-1 overflow-auto">
-                <button class="copilot-chip-sm" onclick="askCopilot('Why did only 1 out of 3 recipients receive my WhatsApp campaign broadcast?')">
-                    🩺 1 of 3 Received Campaign
+            <!-- Live System Health Telemetry Strip -->
+            <div class="copilot-health-strip" id="floating-copilot-health-strip">
+                <span class="copilot-health-pill" onclick="refreshCopilotHealthStrip(true)">
+                    <i class="fa-solid fa-circle-notch fa-spin"></i> Checking system health...
+                </span>
+            </div>
+
+            <!-- Drawer Quick-Action Prompt Chips -->
+            <div class="floating-chips">
+                <button type="button" class="copilot-chip-sm" onclick="askCopilot('Run a full system health check and tell me if anything needs fixing.')">
+                    🩺 System Health Check
                 </button>
-                <button class="copilot-chip-sm" onclick="askCopilot('Why is WhatsApp bot not replying?')">
-                    ⚡ Bot Offline?
+                <button type="button" class="copilot-chip-sm" onclick="askCopilot('Diagnose my email delivery status and how to ensure Primary Inbox placement.')">
+                    📧 Email Delivery Check
                 </button>
-                <button class="copilot-chip-sm" onclick="askCopilot('How do I send a WhatsApp campaign?')">
-                    🚀 Broadcast Guide
+                <button type="button" class="copilot-chip-sm" onclick="askCopilot('How do I launch an email campaign using my previously uploaded CSV contacts?')">
+                    📂 Use Saved CSV Lists
+                </button>
+                <button type="button" class="copilot-chip-sm" onclick="askCopilot('Why did only 1 out of 3 recipients receive my WhatsApp campaign broadcast?')">
+                    💬 1 of 3 Got WA Blast?
+                </button>
+                <button type="button" class="copilot-chip-sm" onclick="askCopilot('Why is the WhatsApp bot not replying to customers?')">
+                    ⚡ Bot Not Replying?
                 </button>
             </div>
 
             <!-- Drawer Messages Body -->
-            <div class="floating-messages p-3" id="floating-copilot-messages">
+            <div class="floating-messages" id="floating-copilot-messages">
                 <div class="copilot-msg copilot-msg-bot">
                     <div class="copilot-msg-avatar"><i class="fa-solid fa-robot"></i></div>
-                    <div class="copilot-msg-bubble text-sm">
-                        <p class="mb-1"><strong>Hi there!</strong> How can I help you with TekTutors CRM today?</p>
-                        <p class="mb-0 text-xs text-muted">Ask anything about campaigns, leads, or troubleshooting WhatsApp delivery!</p>
+                    <div class="copilot-msg-bubble" style="font-size: 0.82rem; line-height: 1.5;">
+                        <p style="margin: 0 0 0.35rem 0;"><strong>Hi! I'm your TekTutors AI Support Copilot.</strong></p>
+                        <p style="margin: 0; font-size: 0.76rem; color: #94a3b8;">I can inspect your live Email, WhatsApp, CRM, and Saved CSV telemetry, diagnose delivery issues, or guide you through any feature. Pick a quick action above or type your question below.</p>
                     </div>
                 </div>
             </div>
 
             <!-- Drawer Input Area -->
-            <div class="floating-input-area p-2 border-top">
+            <div class="floating-input-area">
                 <form id="floating-copilot-form" onsubmit="handleCopilotSubmit(event, 'floating')">
-                    <div class="input-group input-group-sm">
-                        <input type="text" id="floating-copilot-input" class="form-control" placeholder="Ask AI Support or report an issue..." autocomplete="off">
-                        <button class="btn btn-primary" type="submit" id="floating-copilot-send-btn">
+                    <div class="copilot-input-row">
+                        <input type="text" id="floating-copilot-input" placeholder="Ask AI Support anything or report an issue..." autocomplete="off">
+                        <button class="copilot-send-btn" type="submit" id="floating-copilot-send-btn" title="Send message">
                             <i class="fa-solid fa-paper-plane"></i>
+                            <span>Send</span>
                         </button>
                     </div>
                 </form>
@@ -3654,17 +3678,37 @@ function handleCopilotWrapperClick(event) {
     const wrapper = document.getElementById('floating-copilot-wrapper');
     if (wrapper && wrapper.classList.contains('is-collapsed')) {
         toggleCopilotButtonCollapse(event);
+        openFloatingCopilot();
     }
 }
 
 function handleCopilotBtnClick(event) {
-    if (event) event.stopPropagation();
+    if (event) {
+        event.stopPropagation();
+        event.preventDefault();
+    }
     const wrapper = document.getElementById('floating-copilot-wrapper');
     if (wrapper && wrapper.classList.contains('is-collapsed')) {
-        toggleCopilotButtonCollapse(event);
-    } else {
-        toggleFloatingCopilot();
+        wrapper.classList.remove('is-collapsed');
+        const icon = document.getElementById('copilot-collapse-icon');
+        if (icon) icon.className = 'fa-solid fa-chevron-right';
+        try { localStorage.setItem('copilotBtnCollapsed', 'false'); } catch (e) {}
+        openFloatingCopilot();
+        return;
     }
+    toggleFloatingCopilot();
+}
+
+function openFloatingCopilot() {
+    const drawer = document.getElementById('floating-copilot-drawer');
+    if (!drawer) return;
+    drawer.style.display = 'flex';
+    drawer.classList.remove('d-none');
+    drawer.classList.add('is-open');
+    refreshCopilotHealthStrip(false);
+    const input = document.getElementById('floating-copilot-input');
+    if (input) setTimeout(() => input.focus(), 50);
+    scrollCopilotMessages('floating');
 }
 
 // Restore user-preferred collapsed state on page load
@@ -3679,6 +3723,68 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (e) { /* ignore */ }
 });
 
+let _copilotHealthLoadedAt = 0;
+async function refreshCopilotHealthStrip(force = false) {
+    const strip = document.getElementById('floating-copilot-health-strip');
+    if (!strip) return;
+    const now = Date.now();
+    if (!force && _copilotHealthLoadedAt && (now - _copilotHealthLoadedAt) < 30000) return;
+
+    try {
+        const res = await fetch('/api/support/diagnose');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+        _copilotHealthLoadedAt = Date.now();
+
+        const live = d.live_metrics || {};
+        const emailOk = d.email && d.email.active_engine && d.email.active_engine !== 'Not configured';
+        const waOk = d.whatsapp && d.whatsapp.is_live;
+        const groqOk = d.groq_ai && d.groq_ai.status === 'configured';
+
+        strip.innerHTML = `
+            <button type="button" class="copilot-health-pill ${emailOk ? 'ok' : 'warn'}" onclick="askCopilot('Diagnose my email delivery status and recent failures.')" title="Click to diagnose Email">
+                <i class="fa-solid fa-envelope"></i> ${emailOk ? (d.email.active_engine || 'Email OK') : 'Email Unconfigured'}
+            </button>
+            <button type="button" class="copilot-health-pill ${waOk ? 'ok' : 'warn'}" onclick="askCopilot('Check my WhatsApp API status and common delivery errors.')" title="Click to diagnose WhatsApp">
+                <i class="fa-brands fa-whatsapp"></i> WA ${waOk ? 'Live' : 'Mock'}
+            </button>
+            <button type="button" class="copilot-health-pill ${groqOk ? 'ok' : 'warn'}" onclick="askCopilot('Check Groq AI model status.')" title="Click to check Groq AI">
+                <i class="fa-solid fa-bolt"></i> AI ${groqOk ? 'Ready' : 'Fallback'}
+            </button>
+            <button type="button" class="copilot-health-pill" onclick="copilotJumpToTab('emails')" title="Open Email Campaigns">
+                <i class="fa-solid fa-file-csv"></i> ${live.saved_csv_lists ?? 0} CSV Lists
+            </button>
+            <button type="button" class="copilot-health-pill" onclick="refreshCopilotHealthStrip(true)" title="Refresh Live Status">
+                <i class="fa-solid fa-arrows-rotate"></i>
+            </button>
+        `;
+    } catch (err) {
+        strip.innerHTML = `
+            <button type="button" class="copilot-health-pill warn" onclick="refreshCopilotHealthStrip(true)">
+                <i class="fa-solid fa-triangle-exclamation"></i> Click to retry health check
+            </button>
+        `;
+    }
+}
+
+function copilotJumpToTab(tabName) {
+    const navBtn = document.querySelector(`.nav-btn[data-tab="${tabName}"]`);
+    if (navBtn) {
+        navBtn.click();
+        closeFloatingCopilot();
+    }
+}
+
+function copyCopilotReply(btnEl) {
+    const raw = btnEl?.dataset?.replyText || '';
+    if (!raw) return;
+    navigator.clipboard?.writeText(raw).then(() => {
+        const orig = btnEl.innerHTML;
+        btnEl.innerHTML = '<i class="fa-solid fa-check"></i> Copied';
+        setTimeout(() => { btnEl.innerHTML = orig; }, 1600);
+    }).catch(() => {});
+}
+
 // ==========================================
 // Window Controls: Floating AI Support & In-App Troubleshooter
 // ==========================================
@@ -3687,16 +3793,9 @@ function toggleFloatingCopilot() {
     if (!drawer) return;
     const isHidden = drawer.style.display === 'none' || drawer.classList.contains('d-none') || !drawer.classList.contains('is-open');
     if (isHidden) {
-        drawer.style.display = 'flex';
-        drawer.classList.remove('d-none');
-        drawer.classList.add('is-open');
-        const input = document.getElementById('floating-copilot-input');
-        if (input) input.focus();
-        scrollCopilotMessages('floating');
+        openFloatingCopilot();
     } else {
-        drawer.style.display = 'none';
-        drawer.classList.add('d-none');
-        drawer.classList.remove('is-open');
+        closeFloatingCopilot();
     }
 }
 
@@ -3726,12 +3825,12 @@ function maximizeFloatingCopilot(event) {
     if (isMax) {
         drawer.classList.remove('is-minimized');
         if (maxIcon) maxIcon.className = 'fa-solid fa-compress';
-        if (subTitle) subTitle.textContent = 'In-App Troubleshooter & Guide (Full View)';
+        if (subTitle) subTitle.textContent = 'Live Troubleshooter & Guide (Full View)';
         document.getElementById('btn-copilot-max')?.setAttribute('title', 'Restore Normal Size');
     } else {
         if (maxIcon) maxIcon.className = 'fa-solid fa-expand';
-        if (subTitle) subTitle.textContent = 'In-App Troubleshooter & Guide';
-        document.getElementById('btn-copilot-max')?.setAttribute('title', 'Maximize Troubleshooter');
+        if (subTitle) subTitle.textContent = 'Live Troubleshooter & Platform Guide';
+        document.getElementById('btn-copilot-max')?.setAttribute('title', 'Maximize AI Support');
     }
     scrollCopilotMessages('floating');
 }
@@ -3740,9 +3839,7 @@ function minimizeFloatingCopilot(event) {
     closeFloatingCopilot(event);
 }
 
-
-
-// Escape key closes/restores maximized windows
+// Escape key closes/restores maximized windows or closes open AI Support drawer
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
         const simMockup = document.getElementById('sim-phone-mockup');
@@ -3751,8 +3848,12 @@ document.addEventListener('keydown', (e) => {
             return;
         }
         const drawer = document.getElementById('floating-copilot-drawer');
-        if (drawer && drawer.classList.contains('is-maximized')) {
-            maximizeFloatingCopilot(e);
+        if (drawer && drawer.classList.contains('is-open')) {
+            if (drawer.classList.contains('is-maximized')) {
+                maximizeFloatingCopilot(e);
+            } else {
+                closeFloatingCopilot(e);
+            }
             return;
         }
     }
@@ -3772,8 +3873,8 @@ function clearCopilotChat(mode) {
         box.innerHTML = `
             <div class="copilot-msg copilot-msg-bot">
                 <div class="copilot-msg-avatar"><i class="fa-solid fa-robot"></i></div>
-                <div class="copilot-msg-bubble text-sm">
-                    <p class="mb-0">Chat history cleared. How can I assist you now?</p>
+                <div class="copilot-msg-bubble" style="font-size: 0.82rem;">
+                    <p style="margin: 0;">Chat cleared. Pick a quick action above or ask me anything!</p>
                 </div>
             </div>
         `;
@@ -3781,16 +3882,11 @@ function clearCopilotChat(mode) {
 }
 
 function askCopilot(question) {
-    const drawer = document.getElementById('floating-copilot-drawer');
-    if (drawer) {
-        drawer.style.display = 'flex';
-        drawer.classList.remove('d-none');
-        drawer.classList.add('is-open');
-        const input = document.getElementById('floating-copilot-input');
-        if (input) {
-            input.value = question;
-            document.getElementById('floating-copilot-form').dispatchEvent(new Event('submit', { cancelable: true }));
-        }
+    openFloatingCopilot();
+    const input = document.getElementById('floating-copilot-input');
+    if (input) {
+        input.value = question;
+        handleCopilotSubmit(null, 'floating');
     }
 }
 
@@ -3806,18 +3902,38 @@ function formatMarkdownForDisplay(text) {
     // Inline code
     formatted = formatted.replace(/`([^`]+)`/g, '<code class="copilot-inline-code">$1</code>');
     // Headers
-    formatted = formatted.replace(/^### (.*$)/gim, '<h5 class="fw-bold text-primary mt-2 mb-1">$1</h5>');
-    formatted = formatted.replace(/^## (.*$)/gim, '<h4 class="fw-bold text-light mt-2 mb-1">$1</h4>');
+    formatted = formatted.replace(/^### (.*$)/gim, '<h5 style="font-weight: 800; color: #38bdf8; margin: 0.45rem 0 0.25rem 0; font-size: 0.86rem;">$1</h5>');
+    formatted = formatted.replace(/^## (.*$)/gim, '<h4 style="font-weight: 800; color: #f8fafc; margin: 0.5rem 0 0.3rem 0; font-size: 0.92rem;">$1</h4>');
     // Bold
-    formatted = formatted.replace(/\*\*([^\*]+)\*\*/g, '<strong>$1</strong>');
-    formatted = formatted.replace(/\*([^\*\n]+)\*/g, '<strong>$1</strong>');
+    formatted = formatted.replace(/\*\*([^\*]+)\*\*/g, '<strong style="color: #fff;">$1</strong>');
+    formatted = formatted.replace(/\*([^\*\n]+)\*/g, '<strong style="color: #fff;">$1</strong>');
     // Bullets
-    formatted = formatted.replace(/^\s*[•\-]\s+(.*$)/gim, '<li class="text-sm">$1</li>');
+    formatted = formatted.replace(/^\s*[•\-]\s+(.*$)/gim, '<div style="padding-left: 0.75rem; text-indent: -0.65rem; margin: 0.18rem 0;">• $1</div>');
     // Numbers
-    formatted = formatted.replace(/^\s*(\d+)\.\s+(.*$)/gim, '<div class="ps-2 text-sm"><strong>$1.</strong> $2</div>');
-    // Newlines to <br> where appropriate
+    formatted = formatted.replace(/^\s*(\d+)\.\s+(.*$)/gim, '<div style="padding-left: 0.5rem; margin: 0.2rem 0;"><strong style="color: #38bdf8;">$1.</strong> $2</div>');
+    // Newlines
     formatted = formatted.replace(/\n/g, '<br>');
     return formatted;
+}
+
+function _buildCopilotShortcutButtons(replyText) {
+    const lower = (replyText || '').toLowerCase();
+    const shortcuts = [];
+    if (lower.includes('email') || lower.includes('csv') || lower.includes('resend')) {
+        shortcuts.push({ label: 'Open Email Campaigns', icon: 'fa-envelope', tab: 'emails' });
+    }
+    if (lower.includes('whatsapp') || lower.includes('131047') || lower.includes('broadcast')) {
+        shortcuts.push({ label: 'Open WhatsApp Blasts', icon: 'fa-bullhorn', tab: 'campaigns' });
+    }
+    if (lower.includes('lead') || lower.includes('crm')) {
+        shortcuts.push({ label: 'Open Leads CRM', icon: 'fa-user-tag', tab: 'leads' });
+    }
+    if (lower.includes('setting') || lower.includes('groq') || lower.includes('token')) {
+        shortcuts.push({ label: 'System Settings', icon: 'fa-sliders', tab: 'settings' });
+    }
+    return shortcuts.slice(0, 2).map(s =>
+        `<button type="button" class="copilot-mini-action" onclick="copilotJumpToTab('${s.tab}')"><i class="fa-solid ${s.icon}"></i> ${s.label}</button>`
+    ).join('');
 }
 
 async function handleCopilotSubmit(event, mode = 'floating') {
@@ -3825,36 +3941,34 @@ async function handleCopilotSubmit(event, mode = 'floating') {
     const input = document.getElementById('floating-copilot-input');
     const sendBtn = document.getElementById('floating-copilot-send-btn');
     const messagesBox = document.getElementById('floating-copilot-messages');
-    if (!input || !input.value.trim()) return;
+    if (!input || !messagesBox) return;
 
     const userText = input.value.trim();
+    if (!userText) return;
     input.value = '';
 
-    // Append User Message to UI
-    const userMsgHtml = `
+    const escapedUser = userText.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    messagesBox.insertAdjacentHTML('beforeend', `
         <div class="copilot-msg copilot-msg-user">
-            <div class="copilot-msg-bubble">
-                <p class="mb-0 text-sm">${userText.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>
+            <div class="copilot-msg-bubble" style="font-size: 0.82rem; line-height: 1.45;">
+                <p style="margin: 0;">${escapedUser}</p>
             </div>
             <div class="copilot-msg-avatar user-avatar"><i class="fa-solid fa-user"></i></div>
         </div>
-    `;
-    messagesBox.insertAdjacentHTML('beforeend', userMsgHtml);
+    `);
 
-    // Append Loading Bot Message
     const loadingId = 'copilot-loading-' + Date.now();
-    const loadingHtml = `
+    messagesBox.insertAdjacentHTML('beforeend', `
         <div class="copilot-msg copilot-msg-bot" id="${loadingId}">
             <div class="copilot-msg-avatar"><i class="fa-solid fa-robot"></i></div>
-            <div class="copilot-msg-bubble">
-                <div class="d-flex align-items-center gap-2 text-sm text-muted">
-                    <span class="spinner-border spinner-border-sm" role="status"></span>
-                    <span>Analyzing system telemetry & preparing solution...</span>
+            <div class="copilot-msg-bubble" style="font-size: 0.78rem; color: #94a3b8;">
+                <div style="display: flex; align-items: center; gap: 0.5rem;">
+                    <i class="fa-solid fa-circle-notch fa-spin" style="color: #38bdf8;"></i>
+                    <span>Analyzing live telemetry &amp; preparing answer...</span>
                 </div>
             </div>
         </div>
-    `;
-    messagesBox.insertAdjacentHTML('beforeend', loadingHtml);
+    `);
     scrollCopilotMessages('floating');
 
     if (sendBtn) sendBtn.disabled = true;
@@ -3869,7 +3983,14 @@ async function handleCopilotSubmit(event, mode = 'floating') {
             })
         });
 
-        const data = await response.json();
+        const rawBody = await response.text();
+        let data = {};
+        try {
+            data = JSON.parse(rawBody);
+        } catch (parseErr) {
+            throw new Error(`Unexpected server response (${response.status}).`);
+        }
+
         if (!response.ok) {
             throw new Error(data.detail || `AI Support request failed (${response.status}).`);
         }
@@ -3882,43 +4003,45 @@ async function handleCopilotSubmit(event, mode = 'floating') {
 
         const replyRaw = data.reply;
         const formattedReply = formatMarkdownForDisplay(replyRaw);
+        const safeReplyAttr = replyRaw.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const shortcutBtns = _buildCopilotShortcutButtons(replyRaw);
 
-        const botMsgHtml = `
+        messagesBox.insertAdjacentHTML('beforeend', `
             <div class="copilot-msg copilot-msg-bot">
                 <div class="copilot-msg-avatar"><i class="fa-solid fa-robot"></i></div>
-                <div class="copilot-msg-bubble">
+                <div class="copilot-msg-bubble" style="font-size: 0.81rem; line-height: 1.5;">
                     <div class="copilot-reply-content">${formattedReply}</div>
+                    <div class="copilot-msg-footer">
+                        <div style="display: flex; gap: 0.35rem; flex-wrap: wrap;">${shortcutBtns}</div>
+                        <button type="button" class="copilot-mini-action" data-reply-text="${safeReplyAttr}" onclick="copyCopilotReply(this)">
+                            <i class="fa-regular fa-copy"></i> Copy
+                        </button>
+                    </div>
                 </div>
             </div>
-        `;
-        messagesBox.insertAdjacentHTML('beforeend', botMsgHtml);
+        `);
 
-        // Update conversation memory
         copilotChatHistory.push({ role: 'user', content: userText });
         copilotChatHistory.push({ role: 'assistant', content: replyRaw });
     } catch (err) {
         const loadingEl = document.getElementById(loadingId);
         if (loadingEl) loadingEl.remove();
-        const safeError = String(err.message || 'Unknown error').replace(/[&<>"']/g, character => ({
-            '&': '&amp;',
-            '<': '&lt;',
-            '>': '&gt;',
-            '"': '&quot;',
-            "'": '&#39;'
-        })[character]);
+        const safeError = String(err.message || 'Unknown error').replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[c]);
 
-        const errorHtml = `
+        messagesBox.insertAdjacentHTML('beforeend', `
             <div class="copilot-msg copilot-msg-bot">
-                <div class="copilot-msg-avatar text-danger"><i class="fa-solid fa-triangle-exclamation"></i></div>
-                <div class="copilot-msg-bubble border border-danger">
-                    <p class="text-danger mb-0 text-sm">AI Support error: ${safeError}</p>
+                <div class="copilot-msg-avatar" style="color: #f87171;"><i class="fa-solid fa-triangle-exclamation"></i></div>
+                <div class="copilot-msg-bubble copilot-error-bubble" style="font-size: 0.8rem;">
+                    <p style="margin: 0;"><strong>AI Support error:</strong> ${safeError}</p>
                 </div>
             </div>
-        `;
-        messagesBox.insertAdjacentHTML('beforeend', errorHtml);
+        `);
     } finally {
         if (sendBtn) sendBtn.disabled = false;
         scrollCopilotMessages('floating');
+        if (input) input.focus();
     }
 }
 </script>

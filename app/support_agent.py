@@ -4,12 +4,15 @@ import json
 import logging
 from typing import Dict, Any, List, Optional
 from datetime import datetime
+from sqlalchemy import select, func, desc
 from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 
 from app.config import settings
 from app.agent import SUPPORTED_GROQ_MODELS
 from app.whatsapp import whatsapp_client
+from app.database import AsyncSessionLocal
+from app.models import Lead, EmailLog, ScheduledEmail, EmailContactList, EmailSuppression
 
 logger = logging.getLogger(__name__)
 
@@ -19,37 +22,39 @@ Your mission is to provide expert, clear, friendly, and practical guidance to th
 
 You specialize in:
 1. EXPLAINING APP FEATURES AND BEST PRACTICES:
-   - Campaign Broadcasts: How to launch broadcasts, target audiences ('all', 'hot', 'qualified', 'new', 'custom'), write compelling templates, use personalized variables ({{name}}, {{course}}), and action buttons.
-   - Live Handoff and Human Advisor: How to monitor incoming WhatsApp conversations, view AI sentiment and lead score, take over conversations, toggle AI on/off, and send manual replies.
-   - WhatsApp Simulator: How to test simulated student queries, explore multi-turn flows, and inspect fast-path tools.
-   - Leads CRM: Managing lead stages (new, contacted, qualified, hot, enrolled), budget readiness, and automated scoring.
-   - Email Hub and Scheduled Drip: Setting up email campaigns, enrollment confirmation, curriculum emails, and automatic follow-up delays.
-   - Course Catalog and FAQs: Updating course descriptions, syllabus links, tuition fees, and FAQs.
-   - System Settings: Configuring AI model (Groq LLaMA 3.3), fallback parameters, fast-path triggers, and system prompt personality.
+   - Email Campaigns (3-Step Guided Studio & Saved CSV Lists):
+     * Open Email Campaigns tab -> click "Launch Email Campaign" (3-step wizard) or click "Use in Campaign" on any Previously Uploaded CSV Contact List.
+     * Step 1 (Choose Audience): Pick one or more Saved CSV Lists, upload a new .csv/.xlsx file (auto-saved for future reuse), or select CRM Leads (All/Hot/Qualified/New), and optionally uncheck individual contacts.
+     * Step 2 (Campaign & Message): Choose Instant Broadcast (with real-time Branded Preview & inline Send Test), Multi-Day / 1-Month Nurture Drip, or Sync to CRM Only.
+     * Step 3 (Review & Launch): Verify recipient count, advisor identity, and launch.
+   - Campaign Broadcasts (WhatsApp Blasts): How to launch broadcasts, target audiences, use variables ({{name}}, {{course}}), and Meta Cloud API rules.
+   - Live Handoff & Calling: Monitor incoming WhatsApp chats, toggle AI on/off, view 360 Dossier, click "Call Prospect" (phone dialer) or "WhatsApp Call" (opens WhatsApp directly).
+   - WhatsApp Simulator: Test Tara AI responses and multi-turn course tracking.
+   - Leads Pipeline & CRM: Track stages (new, contacted, qualified, hot, enrolled), lead scores, and notes.
+   - Bulk SMS Hub: Dispatch Termii/Twilio SMS broadcasts with Nigeria DND route.
+   - Course Catalog, FAQs & System Settings: Edit courses, FAQs, branding, senders, and AI prompts.
 
-2. TROUBLESHOOTING TECHNICAL AND OPERATIONAL ISSUES (ESPECIALLY META WHATSAPP CLOUD API):
-   - Why did only 1 or 2 out of 3 recipients receive a WhatsApp campaign?
-     * REASON 1 (The 24-Hour Customer Care Window): Meta strictly forbids free-form text or interactive button messages to contacts who haven't messaged the business in the last 24 hours. If an operator sends a campaign, only users who recently messaged the bot within 24 hours will receive it. Meta rejects the rest with error 131047. To reach cold contacts or those outside 24h, you MUST submit and use a pre-approved Meta Message Template.
-     * REASON 2 (Development/Sandbox Test Numbers): If the WhatsApp app is in Development Mode in the Meta Developer Portal, Meta only delivers messages to phone numbers added to the verified test recipients list (Manage phone number list under API Setup). If recipient #1 was verified but #2 and #3 were not, Meta drops them (error 131030).
-     * REASON 3 (Phone Formatting): Phone numbers must be in international E.164 format without '+' or leading '0' (e.g. 2348012345678). Numbers with invalid lengths, wrong country codes, or without an active WhatsApp account fail with error 131026.
-   - Why is the WhatsApp bot not responding to incoming student messages?
-     * Check if WHATSAPP_TOKEN has expired (temporary tokens expire in 24 hours; a permanent System User Token is required for production).
-     * Check if Meta Webhook is verified with WHATSAPP_VERIFY_TOKEN.
-     * Check if Webhook event subscriptions include 'messages'.
-     * Verify Railway or server deployment URL is active and awake.
-   - Email Hub issues:
-     * Resend API key missing or invalid.
-     * Domain not verified: If using a custom domain (e.g. info@tektutors.com.ng), DNS records (DKIM, SPF, MX) must be verified in Resend. Otherwise, Resend only allows sending from onboarding@resend.dev to the registered account email.
+2. TROUBLESHOOTING TECHNICAL AND OPERATIONAL ISSUES:
+   - Email Delivery & Inbox Placement:
+     * Resend HTTPS API (Port 443) is primary when RESEND_API_KEY is configured, sending from verified @contact.tektutors.com.ng with Reply-To: info@tektutors.com.ng.
+     * Built-in safeguards: 20-hour overdue drip cooldown, /unsubscribe + permanent suppression list, Resend HTTP 429 retry + 0.55s bulk pacing, and /api/webhooks/resend bounce/complaint tracking.
+     * If emails fail, inspect the exact last_email_error in live telemetry and verify RESEND_API_KEY and SMTP_FROM_EMAIL=info@contact.tektutors.com.ng on Railway.
+     * If emails land in Spam, ensure TrueHost DNS _dmarc.tektutors.com.ng uses aspf=r (relaxed SPF alignment) instead of aspf=s.
+   - Meta WhatsApp Cloud API:
+     * Error 131047 (24-Hour Window): Free-form messages only deliver to users who messaged within 24h; cold contacts need an approved Meta Message Template.
+     * Error 131030 (Dev/Sandbox Mode): Only verified test numbers receive messages until the Meta app is switched to Live.
+     * Error 131026: Invalid phone format (must be E.164 without '+' or leading 0, e.g. 2348012345678).
+     * Error 190: Expired WHATSAPP_TOKEN — replace with a Permanent System User Token in Railway Variables.
 
 3. YOUR TONE AND STYLE:
    - Be encouraging, concise, and structured.
-   - Use formatting: bold key terms, use bullet points, and provide step-by-step instructions.
-   - If diagnosing an issue, provide both the Root Cause and How to Fix It in 2 Minutes.
-   - Include direct guidance referencing the dashboard UI tabs (Broadcasts, Leads CRM, Simulator, Settings).
+   - Reference the ACTUAL live diagnostic telemetry provided below (counts, errors, active engines) rather than guessing.
+   - Use bold key terms, bullet points, and clear step-by-step instructions.
+   - When diagnosing an issue, give both **Root Cause** and **Quick Fix**.
 """
 
 def get_system_diagnostics() -> Dict[str, Any]:
-    """Gather real-time operational status of core services."""
+    """Gather synchronous operational status of core services."""
     groq_key = bool(settings.GROQ_API_KEY)
     resend_key = bool(getattr(settings, "RESEND_API_KEY", None))
     smtp_configured = bool(
@@ -76,6 +81,7 @@ def get_system_diagnostics() -> Dict[str, Any]:
             "resend_configured": resend_key,
             "brevo_configured": brevo_key,
             "smtp_configured": smtp_configured,
+            "from_email": getattr(settings, "SMTP_FROM_EMAIL", None) or "Not Set",
             "active_engine": (
                 "Resend API" if resend_key else
                 "Brevo API" if brevo_key else
@@ -88,9 +94,47 @@ def get_system_diagnostics() -> Dict[str, Any]:
         }
     }
 
+
+async def get_enriched_system_diagnostics() -> Dict[str, Any]:
+    """Enrich base system diagnostics with live DB counts & recent email error telemetry."""
+    diag = get_system_diagnostics()
+    try:
+        async with AsyncSessionLocal() as db:
+            leads_total = (await db.execute(select(func.count(Lead.id)))).scalar() or 0
+            emails_total = (await db.execute(select(func.count(EmailLog.id)))).scalar() or 0
+            emails_failed = (await db.execute(
+                select(func.count(EmailLog.id)).where(EmailLog.status == "failed")
+            )).scalar() or 0
+            pending_scheduled = (await db.execute(
+                select(func.count(ScheduledEmail.id)).where(ScheduledEmail.status == "pending")
+            )).scalar() or 0
+            saved_csv_lists = (await db.execute(select(func.count(EmailContactList.id)))).scalar() or 0
+            suppressed_count = (await db.execute(select(func.count(EmailSuppression.id)))).scalar() or 0
+
+            last_failed = (await db.execute(
+                select(EmailLog)
+                .where(EmailLog.status == "failed")
+                .order_by(desc(EmailLog.id))
+                .limit(1)
+            )).scalar_one_or_none()
+
+            diag["live_metrics"] = {
+                "leads_total": leads_total,
+                "emails_total": emails_total,
+                "emails_failed": emails_failed,
+                "pending_scheduled_emails": pending_scheduled,
+                "saved_csv_lists": saved_csv_lists,
+                "suppressed_emails": suppressed_count,
+                "last_email_error": (last_failed.error_message[:220] if last_failed and last_failed.error_message else None),
+            }
+    except Exception as e:
+        logger.debug("Skipping live DB telemetry for support diagnostics: %s", e)
+    return diag
+
+
 async def generate_support_reply(query: str, chat_history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
     """Generate a context-aware troubleshooting and guidance response."""
-    diagnostics = get_system_diagnostics()
+    diagnostics = await get_enriched_system_diagnostics()
     diag_summary = json.dumps(diagnostics, indent=2)
 
     messages = [
@@ -112,8 +156,8 @@ async def generate_support_reply(query: str, chat_history: Optional[List[Dict[st
     groq_key = (settings.GROQ_API_KEY or "").strip()
     if groq_key:
         candidate_models = list(dict.fromkeys(
-            [settings.GROQ_MODEL, *SUPPORTED_GROQ_MODELS]
-        ))[:3]
+            [settings.GROQ_MODEL, *SUPPORTED_GROQ_MODELS, "llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+        ))[:5]
         for model_name in candidate_models:
             if not model_name:
                 continue
@@ -131,6 +175,7 @@ async def generate_support_reply(query: str, chat_history: Optional[List[Dict[st
                     raise ValueError(f"Groq model {model_name} returned an empty response.")
                 reply_text = response.content.strip()
                 diagnostics["groq_ai"]["runtime_status"] = "available"
+                diagnostics["groq_ai"]["active_model"] = model_name
                 break
             except Exception as e:
                 logger.warning("Groq support request failed for model %s: %s", model_name, e)
@@ -138,16 +183,43 @@ async def generate_support_reply(query: str, chat_history: Optional[List[Dict[st
     if reply_text is None:
         diagnostics["groq_ai"]["runtime_status"] = "degraded"
         lower_q = query.lower()
-        if any(term in lower_q for term in ["email", "smtp", "resend", "brevo", "inbox"]):
+        live = diagnostics.get("live_metrics") or {}
+        if any(term in lower_q for term in ["health", "status", "check", "diagnos"]):
             email_diag = diagnostics["email"]
+            wa_diag = diagnostics["whatsapp"]
             reply_text = (
-                "### Email delivery diagnostics\n\n"
-                f"Configured transports: SMTP={email_diag['smtp_configured']}, "
-                f"Resend={email_diag['resend_configured']}, Brevo={email_diag['brevo_configured']}.\n\n"
-                "A configured transport only confirms that credentials are present; check the Email Logs for the "
-                "provider response and failure reason. For SMTP, verify the host, port/security mode, username, "
-                "password or app password, and that the sender address is authorized. For Resend or Brevo, verify "
-                "the API key and sender domain. A successful API/SMTP acceptance is not proof of inbox placement."
+                "### 🩺 Live System Health Check\n\n"
+                f"- **Email Engine:** {email_diag['active_engine']} (From: `{email_diag.get('from_email', 'Not Set')}`) — "
+                f"{live.get('emails_total', 0)} total logged, {live.get('emails_failed', 0)} failed, "
+                f"{live.get('pending_scheduled_emails', 0)} queued drips, {live.get('suppressed_emails', 0)} suppressed.\n"
+                f"- **WhatsApp API:** {wa_diag['status']} (Token set: {wa_diag['token_configured']}).\n"
+                f"- **Saved CSV Contact Lists:** {live.get('saved_csv_lists', 0)} lists ready for reuse.\n"
+                f"- **Leads CRM:** {live.get('leads_total', 0)} total leads stored in {diagnostics['database']['type']}.\n"
+                f"- **Groq AI Status:** Key `{diagnostics['groq_ai']['status']}` (fallback diagnostics active).\n"
+                + (f"\n**Most Recent Email Error:** `{live['last_email_error']}`" if live.get("last_email_error") else "")
+            )
+        elif any(term in lower_q for term in ["csv", "saved list", "upload", "contact list", "create email", "email campaign"]):
+            reply_text = (
+                "### 📂 How to Launch an Email Campaign Using Saved CSV Contacts\n\n"
+                f"You currently have **{live.get('saved_csv_lists', 0)} saved CSV contact list(s)** stored.\n\n"
+                "1. Open the **Email Campaigns** tab and click **Launch Email Campaign** (or click **Use in Campaign** on any saved CSV card).\n"
+                "2. **Step 1 (Choose Audience):** Pick one or more **Saved CSV Lists**, upload a new `.csv`/`.xlsx` file (auto-saved for next time), or pick a **CRM Leads** segment. You can uncheck individual contacts in the preview table.\n"
+                "3. **Step 2 (Campaign & Message):** Choose **Instant Broadcast** (with live branded email preview & test send) or **Multi-Day / 1-Month Nurture Drip**.\n"
+                "4. **Step 3 (Review & Launch):** Confirm your recipient count, advisor sender, and click **Launch**."
+            )
+        elif any(term in lower_q for term in ["email", "smtp", "resend", "brevo", "inbox", "spam"]):
+            email_diag = diagnostics["email"]
+            last_err = live.get("last_email_error")
+            reply_text = (
+                "### 📧 Email Delivery Diagnostics\n\n"
+                f"- **Active Transport:** {email_diag['active_engine']} (SMTP={email_diag['smtp_configured']}, Resend={email_diag['resend_configured']}, Brevo={email_diag['brevo_configured']})\n"
+                f"- **Configured Sender:** `{email_diag.get('from_email', 'Not Set')}`\n"
+                f"- **History:** {live.get('emails_total', 0)} logged, {live.get('emails_failed', 0)} failed, {live.get('suppressed_emails', 0)} suppressed.\n"
+                + (f"- **Last Failure Reason:** `{last_err}`\n" if last_err else "")
+                + "\n**Quick Fixes:**\n"
+                "1. Confirm `RESEND_API_KEY` and `SMTP_FROM_EMAIL=info@contact.tektutors.com.ng` are set in Railway Variables.\n"
+                "2. In TrueHost DNS (`_dmarc.tektutors.com.ng`), use `aspf=r` so subdomain mail lands in Primary Inbox instead of Spam.\n"
+                "3. Add `https://<your-railway-domain>/api/webhooks/resend` in Resend Webhooks to track delivered/bounced/opened status automatically."
             )
         elif any(term in lower_q for term in ["ai support", "copilot", "groq", "model", "not working"]):
             groq_status = diagnostics["groq_ai"]["status"]
@@ -159,19 +231,25 @@ async def generate_support_reply(query: str, chat_history: Optional[List[Dict[st
                 "and verify that the configured model is available to that key. The support panel should still "
                 "return this fallback response while the provider is unavailable."
             )
-        elif any(term in lower_q for term in ["campaign", "recipien", "whatsapp", "not recieved", "not received", "only 1", "failed"]):
+        elif any(term in lower_q for term in ["campaign", "recipien", "whatsapp", "not recieved", "not received", "only 1", "failed", "bot", "reply"]):
             reply_text = (
-                "### 🩺 Diagnostics: Why Some Recipients Did Not Receive the WhatsApp Campaign\n\n"
-                "Meta may reject free-form messages outside the 24-hour customer-care window (131047), numbers "
-                "not allow-listed in development mode (131030), or invalid/unregistered numbers (131026). "
-                "Check each recipient's delivery result in the campaign details. For contacts outside the 24-hour "
-                "window, use an approved Meta message template."
+                "### 🩺 WhatsApp Delivery & Bot Diagnostics\n\n"
+                f"- **WhatsApp API:** {diagnostics['whatsapp']['status']} (Phone ID: `{diagnostics['whatsapp']['phone_number_id']}`, Token Set: {diagnostics['whatsapp']['token_configured']}).\n\n"
+                "**Common Causes & Quick Fixes:**\n"
+                "1. **24-Hour Window (`131047`):** Meta blocks free-form blasts to contacts who haven't messaged within 24 hours — use an approved Meta Template Message for cold outreach.\n"
+                "2. **Sandbox / Test Numbers (`131030`):** In Development Mode, only verified test numbers receive messages.\n"
+                "3. **Expired Token (`190`):** Replace temporary 24h Meta tokens with a Permanent System User Token in Railway Variables."
             )
         else:
             reply_text = (
-                "The Groq AI service is currently unavailable, but the support endpoint is responding in fallback "
-                "mode. Check the server logs, GROQ_API_KEY, network access, and configured model. You can still ask "
-                "about email, WhatsApp delivery, CRM, campaigns, and dashboard features."
+                "### 🤖 TekTutors Support Assistant (Diagnostics Mode)\n\n"
+                f"Live snapshot: **{live.get('leads_total', 0)} leads**, **{live.get('saved_csv_lists', 0)} saved CSV lists**, "
+                f"**{live.get('pending_scheduled_emails', 0)} queued emails**, active email engine: **{diagnostics['email']['active_engine']}**.\n\n"
+                "Ask me anything about:\n"
+                "- **Email campaigns & Saved CSV contact lists**\n"
+                "- **Email delivery, Resend, or spam placement**\n"
+                "- **WhatsApp broadcasts, Meta errors, or bot replies**\n"
+                "- **Running a full system health check**"
             )
 
     return {

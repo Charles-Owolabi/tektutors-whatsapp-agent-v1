@@ -63,5 +63,29 @@ def test_dashboard_ai_support_script_tag_is_properly_closed():
     close_scripts = len(re.findall(r"</script>", html, flags=re.IGNORECASE))
     assert open_scripts == close_scripts
     assert html.index("function handleCopilotBtnClick") < html.index("</script>\n\n<!-- Quick Single Test SMS Modal -->")
+    for marker in [
+        'id="btn-ai-support-top"',
+        'id="floating-copilot-btn"',
+        'id="floating-copilot-health-strip"',
+        'class="copilot-input-row"',
+        'function openFloatingCopilot()',
+    ]:
+        assert marker in html
+
+
+def test_support_diagnose_returns_live_metrics(monkeypatch):
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+    with TestClient(app) as client:
+        r_diag = client.get("/api/support/diagnose")
+        assert r_diag.status_code == 200
+        diag = r_diag.json()
+        assert "live_metrics" in diag
+        assert "saved_csv_lists" in diag["live_metrics"]
+        assert "leads_total" in diag["live_metrics"]
+
+        r_health = client.post("/api/support/chat", json={"message": "Run a full system health check"})
+        assert r_health.status_code == 200
+        assert "Live System Health Check" in r_health.json()["reply"]
+
 
 
